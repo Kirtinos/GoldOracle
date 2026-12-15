@@ -546,3 +546,60 @@ do
   assert(ns.KindLabels.announce, "grading label")
   print("announcement check: ok (" .. hasAnn .. ")")
 end
+-- rolling hotfix posts: sections dated by the day they went live, edits re-read, known changes skipped
+do
+  local secs = ns.SplitDatedSections("Intro line.\nDecember 10, 2026\nTrap fixes.\nDecember 11, 2026\nFlask of Distilled Wisdom now requires 20 Dreamfoil and 6 Icecap (down from 30 and 10).", NOW)
+  assert(#secs == 3 and secs[2].tag == "2026-12-10" and secs[3].tag == "2026-12-11", "sections")
+  assert(date("%Y-%m-%d", secs[3].t) == "2026-12-11", "section date")
+  -- the Dec 11 flask change is already in the built-in history: a post repeating it adds nothing
+  local function count(kind, name, day)
+    local n = 0
+    for _, s in ipairs(ns.db.signals) do
+      if s.kind == kind and s.name == name and date("%Y-%m-%d", s.t) == day then n = n + 1 end
+    end
+    return n
+  end
+  ns.db.historyLoaded = 0                       -- an earlier step swapped in a fresh saved-data table
+  for k in pairs(ns.db.newsSeen) do if k:find("^hist:") then ns.db.newsSeen[k] = nil end end
+  ns.LoadHistory()
+  local before = count("craft", "Dreamfoil", "2026-12-11")
+  assert(before == 1, "history should hold the Dec 11 Dreamfoil change: " .. before)
+  local post = { id = "us-2403040-23", title = "WoW: Forever Hotfixes - December 14, 2026 (post 23)", date = NOW,
+    url = "https://us.forums.blizzard.com/en/wow/t/2403040/23",
+    text = "December 11, 2026\nFlask of Distilled Wisdom now requires 20 Dreamfoil and 6 Icecap (down from 30 and 10)." }
+  -- pretend 0.13.0 had read this post whole and dated everything Dec 14
+  ns.db.newsSeen["post:us-2403040-23"] = true
+  table.insert(ns.db.signals, { name = "Dreamfoil", id = 13463, kind = "craft", dir = -1, mag = 0.2, conf = 0.75,
+    reason = "old", src = post.title, url = post.url, t = time({ year = 2026, month = 12, day = 14, hour = 12 }) })
+  GoldOracle_ExternalNews = { generated = 3, posts = { post } }
+  ns.ProcessExternalNews()
+  assert(count("craft", "Dreamfoil", "2026-12-14") == 0, "wrongly dated signal not removed")
+  assert(count("craft", "Dreamfoil", "2026-12-11") == before, "repeated change was added again")
+  -- Blizzard edits the post to add Dec 14: only the new section is read
+  post.text = post.text .. "\nDecember 14, 2026\nArcane Crystal now drops less often."
+  local n0 = #ns.db.signals
+  ns.ProcessExternalNews()
+  assert(#ns.db.signals == n0 + 1 and ns.db.signals[#ns.db.signals].name == "Arcane Crystal", "edited post not re-read")
+  assert(date("%Y-%m-%d", ns.db.signals[#ns.db.signals].t) == "2026-12-14", "new section date")
+  print("rolling post check: ok")
+end
+-- already priced in: a change that already moved the price leaves less to forecast
+do
+  local saveNow = NOW
+  local id = 13467   -- Icecap
+  ns.db.signals = {}
+  NOW = time({ year = 2026, month = 12, day = 15, hour = 12 })
+  local t0 = time({ year = 2026, month = 12, day = 11, hour = 12 })
+  ns.db.prices[id] = { { t0, 10000 }, { NOW - 60, 9000 } }       -- already fell 10%
+  table.insert(ns.db.signals, { id = id, name = "Icecap", kind = "craft", dir = -1, mag = 0.3, conf = 1, reason = "test cut", src = "t", t = t0 })
+  local p = ns.Predict(id, 7)
+  local r
+  for _, x in ipairs(p.reasons) do if x.kind == "craft" then r = x end end
+  assert(r and r.text:find("already moved %-10%% of an expected %-30%%"), "no priced-in note: " .. tostring(r and r.text))
+  assert(math.abs(r.v) < 0.25, "should expect only the remaining ~20%: " .. r.v)
+  ns.db.prices[id] = { { t0, 10000 }, { NOW - 60, 6500 } }        -- already fell more than expected
+  p = ns.Predict(id, 7)
+  for _, x in ipairs(p.reasons) do assert(x.kind ~= "craft", "fully priced-in change still counted") end
+  NOW = saveNow
+  print("priced-in check: ok (" .. r.text .. ")")
+end

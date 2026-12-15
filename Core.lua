@@ -9,7 +9,7 @@ local DEFAULTS = {
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.13.0"
+ns.VERSION = "0.13.1"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -85,12 +85,51 @@ function ns.IngestText(text, title, t, key, url)
     local n = ns.SaveAnnouncedEvents(events, url)
     if n > 0 then ns.Print(string.format("%d date(s) from \"%s\" added to the event calendar. /go event", n, title or "notes")) end
   end
+  -- Skip a change already known from another post or the built-in history: same item,
+  -- same kind of change, same direction, within a day and a half.
+  local kept = {}
+  for _, s in ipairs(sigs) do
+    local dup = false
+    local sn = s.name and string.lower(s.name)
+    for _, o in ipairs(ns.db.signals) do
+      if o.kind == s.kind and o.dir == s.dir and math.abs((o.t or 0) - (s.t or 0)) < 36 * 3600
+        and ((s.id and o.id == s.id) or (sn and o.name and string.lower(o.name) == sn)) then
+        dup = true; break
+      end
+    end
+    if not dup then kept[#kept + 1] = s end
+  end
+  sigs = kept
   for _, s in ipairs(sigs) do s.url = url; table.insert(ns.db.signals, s) end
   ns.db.newsSeen[key] = true
   ns.db.newsSeen["text:" .. hash(text)] = true
   table.insert(ns.db.newsLog, { title = title or "notes", t = t or ns.Now(), count = #sigs })
   while #ns.db.newsLog > 50 do table.remove(ns.db.newsLog, 1) end
   return #sigs
+end
+
+-- Blizzard's hotfix posts are rolling logs: one post holds several dated sections
+-- ("December 11, 2026") and is edited as days are added. Split a post into its sections,
+-- each dated by the day the changes went live (midday). Text before the first date
+-- heading keeps the post's own date.
+local MONTH_N = { january = 1, february = 2, march = 3, april = 4, may = 5, june = 6, july = 7,
+  august = 8, september = 9, october = 10, november = 11, december = 12 }
+function ns.SplitDatedSections(text, postT)
+  local out, cur = {}, { t = postT, tag = "intro", lines = {} }
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    local mo, d, y = line:match("^%s*(%a+)%s+(%d%d?),?%s+(%d%d%d%d)%s*$")
+    local m = mo and MONTH_N[string.lower(mo)]
+    if m then
+      if #cur.lines > 0 then out[#out + 1] = cur end
+      local t = time({ year = tonumber(y), month = m, day = tonumber(d), hour = 12 })
+      cur = { t = t, tag = string.format("%04d-%02d-%02d", tonumber(y), m, tonumber(d)), lines = {} }
+    elseif line:match("%S") then
+      cur.lines[#cur.lines + 1] = line
+    end
+  end
+  if #cur.lines > 0 then out[#out + 1] = cur end
+  for _, s in ipairs(out) do s.text = table.concat(s.lines, "\n"); s.lines = nil end
+  return out
 end
 
 -- Notes fetched by tools/fetch_news.py and written into NewsData.lua.
@@ -107,11 +146,31 @@ function ns.ProcessExternalNews()
     if not s.url and s.src and urlByTitle[s.src] then s.url = urlByTitle[s.src] end
   end
   for _, post in ipairs(feed.posts) do
-    local key = "post:" .. tostring(post.id)
-    if post.text and not ns.db.newsSeen[key] then
-      local url = (type(post.url) == "string" and post.url ~= "") and post.url or nil
-      newSignals = newSignals + ns.IngestText(post.text, post.title, post.date, key, url)
-      newPosts = newPosts + 1
+    local url = (type(post.url) == "string" and post.url ~= "") and post.url or nil
+    local old = "post:" .. tostring(post.id)
+    -- Before 0.13.1 a whole post was read once, with the post's date on every change.
+    -- Drop those signals so the post is read again section by section, correctly dated.
+    if ns.db.newsSeen[old] and not ns.db.newsSeen[old .. ":v2"] then
+      local keep = {}
+      for _, s in ipairs(ns.db.signals) do
+        if not ((url and s.url == url) or (post.title and s.src == post.title)) then keep[#keep + 1] = s end
+      end
+      ns.db.signals = keep
+      ns.db.newsSeen[old .. ":v2"] = true
+    end
+    if post.text then
+      local any = false
+      for _, sec in ipairs(ns.SplitDatedSections(post.text, post.date)) do
+        local key = old .. ":" .. sec.tag
+        if not ns.db.newsSeen[key] then
+          local title = post.title .. (sec.tag ~= "intro" and (" / " .. sec.tag) or "")
+          newSignals = newSignals + ns.IngestText(sec.text, title, sec.t, key, url)
+          any = true
+        end
+      end
+      ns.db.newsSeen[old] = true
+      ns.db.newsSeen[old .. ":v2"] = true
+      if any then newPosts = newPosts + 1 end
     end
   end
   if newPosts > 0 then

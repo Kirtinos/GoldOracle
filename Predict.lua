@@ -155,11 +155,25 @@ function ns.Predict(id, horizon)
   for _, s in ipairs(db.signals) do
     if sameItem(s, id, lname) then
       local v = signalValue(s, now)
+      local text = s.reason .. " [" .. (s.src or "?") .. "]"
+      -- Already priced in: if we know the price from when the change went live, the
+      -- forecast only expects the part of the move that hasn't happened yet. Without
+      -- that price, the effect just fades with age.
+      local p0 = cur and s.t and s.t < now - 6 * 3600 and ns.PriceAt and ns.PriceAt(id, s.t, 24 * 3600)
+      if p0 and p0 > 0 then
+        local full = s.dir * s.mag * s.conf
+        local moved = cur / p0 - 1
+        if moved * full > 0 then
+          local left = (abs(moved) >= abs(full)) and 0 or (full - moved)
+          if abs(left) < abs(v) then v = left end   -- never more than the age-faded effect
+          text = text .. string.format(" (already moved %+.0f%% of an expected %+.0f%%)", moved * 100, full * 100)
+        end
+      end
       if s.kind == "vendor" and s.old and s.old > 0 then
         if cur then v = v * min(1, (2 * s.old) / cur) else v = v * 0.5 end
       end
       byKind[s.kind] = byKind[s.kind] or {}
-      table.insert(byKind[s.kind], { v = v * rs, text = s.reason .. " [" .. (s.src or "?") .. "]", kind = s.kind,
+      table.insert(byKind[s.kind], { v = v * rs, text = text, kind = s.kind,
         url = s.url or (ns.HistoryURL and ns.HistoryURL(s.src)) })
     end
   end
