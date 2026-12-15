@@ -2,8 +2,9 @@
 """
 GoldOracle self-update.
 
-Checks your private GitHub repository for a newer version tag (v0.13.0, v0.14.0, ...),
-downloads it and updates the addon folder in place. Your saved data is not touched:
+Checks the "release" branch of your private GitHub repository for a newer version
+(the "## Version:" line of the .toc), downloads it and updates the addon folder in place.
+Only finished versions are pushed to that branch. Your saved data is not touched:
 it lives in WoW's WTF folder and in %LOCALAPPDATA%\\GoldOracle, not in the addon folder.
 
 Needs a read-only GitHub token in config.ini (see README, "Automatic updates"):
@@ -56,20 +57,18 @@ def installed_version(addon_dir):
 def api(url, token, raw=False):
     req = urllib.request.Request(url, headers={
         "Authorization": f"Bearer {token}", "User-Agent": UA,
-        "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
+        "Accept": "application/vnd.github.raw+json" if raw else "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28"})
     with urllib.request.urlopen(req, timeout=60) as r:
         data = r.read()
     return data if raw else json.loads(data.decode("utf-8"))
 
 
-def latest_tag(repo, token):
-    tags = api(f"https://api.github.com/repos/{repo}/tags?per_page=100", token)
-    best = None
-    for t in tags:
-        vt = version_tuple(t.get("name", ""))
-        if vt and (best is None or vt > best[0]):
-            best = (vt, t["name"])
-    return best[1] if best else None
+def published_version(repo, branch, token):
+    """Version on the release branch, read from its .toc file."""
+    raw = api(f"https://api.github.com/repos/{repo}/contents/GoldOracle_Forever.toc?ref={branch}", token, raw=True)
+    m = re.search(r"^## Version:\s*(\S+)", raw.decode("utf-8", "replace"), re.M)
+    return m.group(1) if m else None
 
 
 def install_zip(blob, addon_dir):
@@ -117,6 +116,7 @@ def check_and_update(cfg_path=None, only_check=False):
     addon_dir = cp.get("game", "addon_dir", fallback="").strip()
     repo = cp.get("update", "repo", fallback="Kirtinos/GoldOracle").strip()
     token = cp.get("update", "github_token", fallback="").strip()
+    branch = cp.get("update", "branch", fallback="release").strip() or "release"
     if not token:
         print("  auto-update is off: add github_token under [update] in config.ini (see README).")
         return None
@@ -124,21 +124,21 @@ def check_and_update(cfg_path=None, only_check=False):
         print(f"  auto-update skipped: addon_dir not found ({addon_dir})")
         return None
     have = installed_version(addon_dir)
-    tag = latest_tag(repo, token)
-    if not tag:
-        print("  no versions published yet.")
+    new = published_version(repo, branch, token)
+    if not new or not version_tuple(new):
+        print("  no version published yet.")
         return None
-    if version_tuple(tag) <= (version_tuple(have) or (0, 0, 0)):
+    if version_tuple(new) <= (version_tuple(have) or (0, 0, 0)):
         print(f"  GoldOracle {have} is up to date.")
         return None
     if only_check:
-        print(f"  update available: {have} -> {tag}")
+        print(f"  update available: {have} -> {new}")
         return None
-    blob = api(f"https://api.github.com/repos/{repo}/zipball/{tag}", token, raw=True)
+    blob = api(f"https://api.github.com/repos/{repo}/zipball/{branch}", token, raw=True)
     changed, removed = install_zip(blob, addon_dir)
-    print(f"  updated GoldOracle {have} -> {tag} ({changed} files changed, {removed} removed).")
+    print(f"  updated GoldOracle {have} -> {new} ({changed} files changed, {removed} removed).")
     print("  In game: /reload (or log in) to load the new version. Your history is kept.")
-    return tag
+    return new
 
 
 def main():

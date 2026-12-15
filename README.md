@@ -483,9 +483,9 @@ the addon folder.
 The token can only read this one repository. Keep it private like a password: it lives
 only in `config.ini` on your PC. When it expires, generate a new one the same way.
 
-**How versions are published:** each release is a version tag on the repository
-(`v0.13.0`, `v0.14.0`...). The companion only installs tagged versions, never
-half-finished work.
+**How versions are published:** finished versions go to the repository's `release`
+branch. The companion only installs from there, never half-finished work on `main`,
+and only when the version number is higher than the one you have.
 
 ## Keeping up with Blizzard (v0.12)
 - **`/go check`:** tests every game function GoldOracle uses and reports which
