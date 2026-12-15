@@ -833,3 +833,25 @@ do
 end
 assert(ns.spareLoaded == 6 and #ns.CheckFiles() == 0, "spare files loaded")
 print("spare files check: ok")
+-- sales from before the money record started count, once
+do
+  local now = ns.Now()
+  ns.db.money.since = now - 3600
+  ns.db.money.tx = { { t = now - 60, char = "Zug", amt = 9000, cat = "herb", note = "sold Dreamfoil" } }
+  local savedEv = ns.db.ledger.events
+  ns.db.ledger.events = {
+    { type = "sold", name = "Light Leather", id = 2318, qty = 7, net = 587, t = now - 2 * 86400, char = "Kirtinos (Horde)" },
+    { type = "bought", name = "Gromsblood", id = 8846, qty = 20, cost = 120000, t = now - 86400, char = "Kirtinos (Horde)" },
+    { type = "sold", name = "Dreamfoil", id = 13463, qty = 1, net = 9000, t = now - 60, char = "Zug (Horde)" },   -- also in the record: not twice
+  }
+  local realInstant = C_Item.GetItemInfoInstant
+  C_Item.GetItemInfoInstant = function(id) if id == 2318 then return id, nil, nil, nil, nil, 7, 6 end return realInstant(id) end  -- leather
+  local s = ns.MoneySummary(7)
+  C_Item.GetItemInfoInstant = realInstant
+  assert(s.inTotal == 587 + 9000 and s.outTotal == 120000, "totals " .. s.inTotal .. " / " .. s.outTotal)
+  assert(s.cats.skin == 587 and s.cats.herb == 9000 and s.cats.ahbuy == -120000, "categories")
+  assert(s.byChar["Kirtinos"], "character name without faction")
+  ns.SetLedgerView("tx", 7); ns.SetLedgerView("overview", 7)
+  ns.db.ledger.events = savedEv
+  print("earlier sales check: ok")
+end

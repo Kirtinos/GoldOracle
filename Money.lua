@@ -159,7 +159,35 @@ end
 
 -- Called on PLAYER_MONEY.
 local last
-function ns.MoneyInit() last = GetMoney and GetMoney() or nil; ns.RecordWorth(true) end
+function ns.MoneyInit()
+  last = GetMoney and GetMoney() or nil
+  ns.db.money.since = ns.db.money.since or ns.Now()     -- when this record started
+  ns.RecordWorth(true)
+end
+
+-- Every gold change since `from`, oldest first: the record above, plus auction sales and
+-- purchases from the older ledger (mail) for the time before this record started, so
+-- nothing is counted twice.
+function ns.MoneyTransactions(from)
+  from = from or 0
+  local since = ns.db.money.since or ns.Now()
+  local out = {}
+  for _, e in ipairs(ns.db.ledger.events) do
+    if e.t >= from and e.t < since then
+      local name = (e.name and e.name ~= "") and e.name or (e.id and ns.ItemName(e.id)) or "item"
+      if e.type == "sold" and e.net and e.net == e.net then
+        out[#out + 1] = { t = e.t, char = (e.char or "?"):gsub(" %(.*%)$", ""), amt = math.floor(e.net + 0.5),
+          cat = ns.SaleCategory(e.id), note = "sold " .. name .. " (from the ledger)" }
+      elseif e.type == "bought" and (e.cost or 0) > 0 then
+        out[#out + 1] = { t = e.t, char = (e.char or "?"):gsub(" %(.*%)$", ""), amt = -math.floor(e.cost + 0.5),
+          cat = "ahbuy", note = "bought " .. name .. " (from the ledger)" }
+      end
+    end
+  end
+  for _, x in ipairs(ns.db.money.tx) do if x.t >= from then out[#out + 1] = x end end
+  table.sort(out, function(a, b) return a.t < b.t end)
+  return out
+end
 function ns.OnMoneyTx()
   local cur = GetMoney and GetMoney()
   if not cur then return end
@@ -208,8 +236,8 @@ end
 function ns.MoneySummary(days)
   local from = days and (ns.Now() - days * 86400) or 0
   local s = { inTotal = 0, outTotal = 0, cats = {}, byChar = {}, n = 0 }
-  for _, x in ipairs(ns.db.money.tx) do
-    if x.t >= from then
+  for _, x in ipairs(ns.MoneyTransactions(from)) do
+    do
       s.n = s.n + 1
       s.cats[x.cat] = (s.cats[x.cat] or 0) + x.amt
       if x.amt > 0 then s.inTotal = s.inTotal + x.amt else s.outTotal = s.outTotal - x.amt end

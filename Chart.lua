@@ -340,8 +340,11 @@ function ns.Chart(parent)
     opts = opts or {}
     self.legend:SetText(opts.legend or ("|cfff2cc59—|r " .. (opts.name or "value")))
     self.hint:SetText("wheel: zoom   drag: move   right-click: reset")
+    -- show what exists: no wider than the history (at least 2 days), at most opts.span
+    local span = opts.span or 30 * DAY
+    if pts[1] then span = min(span, max(MIN_SPAN, (ns.Now() - pts[1][1]) * 1.15)) end
     self:SetForecast({ id = "series:" .. (opts.name or ""), name = opts.name, horizon = 0, series = pts,
-      span = opts.span or 30 * DAY, emptyText = opts.emptyText }, shown and shown.series ~= nil)
+      span = span, emptyText = opts.emptyText }, shown and shown.series ~= nil)
   end
 
   -- What's under the cursor: nearest price point, shown with a line, a dot and a label.

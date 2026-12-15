@@ -10,7 +10,7 @@ local DEFAULTS = {
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.16.2"
+ns.VERSION = "0.16.3"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -424,7 +424,7 @@ local FILE_CHECK = {
   { "Announce.lua", "ParseAnnouncement", "SaveAnnouncedEvents" },
   { "Chart.lua", "Chart", "ShowChart", "UpdateChart", "ChartShown" },
   { "Money.lua", "MoneyHooks", "MoneyInit", "OnMoneyTx", "MoneyContext", "MoneyMark", "MoneyQuestReward",
-    "MoneySummary", "RecordWorth", "ClassifyMoney", "SaleCategory" },
+    "MoneySummary", "RecordWorth", "ClassifyMoney", "SaleCategory", "MoneyTransactions" },
   { "History.lua", "LoadHistory", "HistoryFor", "HistoryURL", "PrintHistory" },
   { "Health.lua", "LoginHealth", "PrintHealth" },
   { "FarmsData.lua" },

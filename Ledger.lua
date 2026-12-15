@@ -377,10 +377,9 @@ end
 
 local function txItems()
   local from = range and (ns.Now() - range * 86400) or 0
-  local out, tx = {}, ns.db.money.tx
+  local out, tx = {}, ns.MoneyTransactions(from)
   for i = #tx, 1, -1 do
     local x = tx[i]
-    if x.t < from then break end
     local cat = ns.MoneyCatByKey[x.cat]
     out[#out + 1] = { key = i, title = cat and cat.label or x.cat, cols = {
       when = date("%a %d %b %H:%M", x.t), char = x.char or "?", cat = cat and cat.label or x.cat,
@@ -439,6 +438,9 @@ function ns.RefreshLedgerUI()
   else itemList:SetItems(itemItems(), "No auction sales yet. Open your mailbox after auctions sell, expire or are won.") end
   local pts = {}
   for _, p in ipairs(w) do pts[#pts + 1] = { p[1], p[2] } end
+  -- end the line at your worth right now, so it shows from the first visit
+  local a = ns.Assets and ns.Assets()
+  if a and (not pts[#pts] or ns.Now() - pts[#pts][1] > 60) then pts[#pts + 1] = { ns.Now(), (a.gold or 0) + (a.items or 0) } end
   chart:SetSeries(pts, { name = "net worth", span = 30 * 86400,
     legend = "|cfff2cc59—|r net worth: gold on all characters + bags and banks at market value",
     emptyText = "Net worth is recorded as you play (every 30 minutes at most).\nCome back after a session or two." })
