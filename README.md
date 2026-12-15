@@ -454,7 +454,8 @@ buys or cancels, scans on its own, or works around Blizzard's search limits.
 
 ## Price chart (v0.14, interactive in v0.15)
 
-Click an item on the Forecast tab: the chart on the right shows its price, a dashed line
+Click an item on the Forecast tab and its chart opens in its own window (right-click the
+item and choose "Price chart" to open it again; Escape closes it). It shows the price, a dashed line
 to where the forecast expects it to go (with the likely range), and markers for hotfixes
 (gold), blue posts (blue) and calendar events (purple). Hover a marker for what it was;
 click it to copy the link to the post.
@@ -467,13 +468,17 @@ click it to copy the link to the post.
 ## Past prices (v0.15)
 
 Blizzard only shows the auction house as it is right now, so your history normally starts
-the day you first run the companion. On its first run the companion downloads about the
-last month of daily prices for your auction house (once, in one download) from Umbral
-Market's free WoW: Forever price API. After that its own hourly data takes over.
+the day you first run the companion. To fill in the past, double-click
+`tools\import_past_prices.bat` once (Python needed, **no Battle.net keys needed**). It
+downloads about the last month of daily prices for your auction house in one download
+from Umbral Market's free WoW: Forever price API and writes `PastPrices.lua` into the addon
+folder. Then `/reload` in game. `run_companion.bat` also does this on its first run.
+
+Your `config.ini` needs `addon_dir` set (the `[game]` section) for this.
 
 - Older than two weeks, the addon keeps one price per day per item, so a month fits easily.
-- Set `history_import = off` in config.ini to skip it; run
-  `python fetch_auctions.py --import-history` to download it again.
+- It downloads only once. To download again: `import_past_prices.bat --again`.
+  Set `history_import = off` in config.ini to stop the companion doing it.
 - Set `ruleset` in config.ini if you don't play on PvP (normal, pvp, rp, rppvp).
 - **Data by Umbral Market** (https://umbralmarket.com/forever). Their terms ask for this
   credit wherever the prices are shown: it's in the Settings window and on the chart.

@@ -342,7 +342,7 @@ def interest_ids(cfg):
     """Items the addon knows about plus your in-game watchlist."""
     ids = set()
     addon = cfg["addon_dir"]
-    for fn in ("Items.lua", "Farms.lua"):
+    for fn in ("Items.lua", "FarmsData.lua", "Farms.lua"):
         p = os.path.join(addon, fn)
         if os.path.exists(p):
             with open(p, encoding="utf-8") as f:

@@ -308,7 +308,7 @@ end
 --   cols = { { key = "name", label = "Item", w = 200, justify = "LEFT", sort = true }, ... },
 --   icon = true,            -- first column gets an item icon (item.itemID or item.icon)
 --   rows = 14,              -- visible rows
---   onSelect(item), onSort(key), menu(item) -> entries, tip(item, tooltip)
+--   onSelect(item, button), onSort(key), menu(item) -> entries, tip(item, tooltip)
 -- }
 -- items: { { key = unique, itemID = id, cols = { name = "...", ... }, data = ... }, ... }
 function ns.RowList(parent, x, y, width, opts)
@@ -396,7 +396,7 @@ function ns.RowList(parent, x, y, width, opts)
       local it = self.item
       if not it then return end
       if btn == "RightButton" and opts.menu then
-        L.selected = it.key; L:Refresh(); if opts.onSelect then opts.onSelect(it) end
+        L.selected = it.key; L:Refresh(); if opts.onSelect then opts.onSelect(it, "RightButton") end
         local entries, title = opts.menu(it)
         if entries and #entries > 0 then ns.Menu(entries, title) end
         return
@@ -408,7 +408,7 @@ function ns.RowList(parent, x, y, width, opts)
       end
       L.selected = it.key
       L:Refresh()
-      if opts.onSelect then opts.onSelect(it) end
+      if opts.onSelect then opts.onSelect(it, "LeftButton") end
     end)
     L.rows[r] = row
   end

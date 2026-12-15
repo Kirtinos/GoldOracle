@@ -706,3 +706,22 @@ do
   c:SetForecast(ns.Predict(13510, 7))                   -- another item starts at the default view
   print("chart interaction check: ok")
 end
+-- past prices file (no Battle.net keys needed) is merged once; chart window opens and follows
+do
+  local id, now = 13467, ns.Now()
+  ns.db.prices[id] = { { now - 3600, 9000 } }
+  local pts = {}
+  for d = 30, 15, -1 do pts[#pts + 1] = { now - d * 86400, 10000 + d * 10 } end
+  GoldOracle_PastPrices = { generated = 42, untilT = now - 14 * 86400, items = { [id] = pts } }
+  ns.LoadPastPrices()
+  assert(#ns.db.prices[id] == 17, "past prices merged: " .. #ns.db.prices[id])
+  assert(ns.db.prices[id][1][1] < now - 29 * 86400 and ns.db.prices[id][17][1] == now - 3600, "oldest first, newest last")
+  ns.LoadPastPrices()
+  assert(#ns.db.prices[id] == 17, "merged twice")
+  assert(ns.db.pastUntil == now - 14 * 86400, "credit range kept")
+  local p = ns.Predict(id, 7)
+  ns.ShowChart(p)
+  assert(ns.ChartShown() == id, "chart window open")
+  ns.UpdateChart(ns.Predict(id, 3))
+  print("past prices + chart window check: ok")
+end

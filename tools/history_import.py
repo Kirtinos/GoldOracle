@@ -7,7 +7,10 @@ Forever auction house about once an hour since launch and serves daily prices fo
 item in one house in a single download. This module downloads that ONCE and keeps the
 last 35 days, so charts and forecasts have about a month of history from before you
 started. After that the companion's own hourly data takes over; nothing is downloaded
-again unless you run fetch_auctions.py --import-history.
+again unless you ask (python history_import.py --again).
+
+It needs no Battle.net keys: run it on its own (import_past_prices.bat) and it writes
+PastPrices.lua into the addon folder. fetch_auctions.py also uses the same data.
 
 Data by Umbral Market - https://umbralmarket.com/forever
 Their terms: show that credit wherever the prices are shown (the addon does, in its
@@ -16,6 +19,8 @@ republish it as your own price feed.
 """
 import gzip
 import json
+import os
+import sys
 import time
 import urllib.request
 
@@ -112,3 +117,61 @@ def coverage(db):
     except Exception:
         return None
     return r if r and r[0] else None
+
+
+# ------------------------------------------------------------- standalone run
+
+def write_lua(db, addon_dir, ids, now):
+    """PastPrices.lua for the addon: daily lowest price per item (items the addon uses)."""
+    cov = coverage(db)
+    lines = ["-- Written by tools/history_import.py. Do not edit by hand.",
+             "-- " + CREDIT,
+             "GoldOracle_PastPrices = {",
+             f"  generated = {now}, credit = \"Data by Umbral Market\","]
+    if cov:
+        lines.append(f"  from = {cov[0]}, untilT = {cov[1] + 86400},")
+    lines.append("  items = {")
+    n = 0
+    for iid in sorted(ids):
+        pts = daily_before(db, iid, now + 86400)
+        if pts:
+            lines.append(f"    [{iid}] = {{" + ",".join(f"{{{t},{p}}}" for t, p in pts) + "},")
+            n += 1
+    lines += ["  },", "}"]
+    path = os.path.join(addon_dir, "PastPrices.lua")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    os.replace(tmp, path)
+    return n
+
+
+def main():
+    import argparse
+    import configparser
+    import common
+    import fetch_auctions          # only for its database and item list (no Battle.net call)
+    ap = argparse.ArgumentParser(description="Download about a month of past WoW: Forever prices once.")
+    ap.add_argument("--config", help="config file (default: %%LOCALAPPDATA%%\\GoldOracle\\config.ini)")
+    ap.add_argument("--again", action="store_true", help="download again even if it was done before")
+    args = ap.parse_args()
+    cp = configparser.ConfigParser()
+    cp.read(common.find_config(args.config), encoding="utf-8")
+    g = lambda s, k, d="": cp.get(s, k, fallback=d).strip()
+    cfg = {"region": g("game", "region", "eu").lower(), "faction": g("game", "faction", "Horde"),
+           "ruleset": g("game", "ruleset", "pvp").lower(), "addon_dir": g("game", "addon_dir"),
+           "wtf_dir": g("game", "wtf_dir"),
+           "history_import": g("advanced", "history_import", "on").lower() != "off"}
+    if not cfg["addon_dir"] or not os.path.isdir(cfg["addon_dir"]):
+        sys.exit(f"addon_dir not found: {cfg['addon_dir'] or '(empty)'} - set it in config.ini, [game] section")
+    db = fetch_auctions.open_db()
+    now = int(time.time())
+    msg = update(db, dict(cfg, history_import=True), now, force=args.again)
+    print("  " + (msg or "past prices: already downloaded (use --again to download again)"))
+    n = write_lua(db, cfg["addon_dir"], fetch_auctions.interest_ids(cfg), now)
+    print(f"  PastPrices.lua written with {n} items. In game: /reload or log in.")
+    print("  " + CREDIT)
+
+
+if __name__ == "__main__":
+    main()

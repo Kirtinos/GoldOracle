@@ -60,21 +60,22 @@ function ns.Chart(parent)
   local st = {}                       -- what's drawn: pts, X, Y, W, H (for the hover read-out)
 
   c.plot = CreateFrame("Frame", nil, c)
-  c.plot:SetPoint("TOPLEFT", 44, -22); c.plot:SetPoint("BOTTOMRIGHT", -10, 18)
+  -- rows: key on top, plot, dates under the plot, hints and credit at the bottom
+  c.plot:SetPoint("TOPLEFT", 56, -36); c.plot:SetPoint("BOTTOMRIGHT", -16, 52)
   c.empty = ns.Text(c, "GoldOracleFont_Muted")
   c.empty:SetPoint("CENTER"); c.empty:SetWidth(300); c.empty:SetJustifyH("CENTER")
   c.legend = ns.Text(c, "GoldOracleFont_Muted")
-  c.legend:SetPoint("TOPLEFT", 8, -5); c.legend:SetJustifyH("LEFT")
+  c.legend:SetPoint("TOPLEFT", 10, -10); c.legend:SetJustifyH("LEFT")
   c.legend:SetText("|cfff2cc59—|r price  |cffb3b8c7- -|r forecast  |cffffc74d|||r hotfix  |cff66bbff|||r blue post  |cffbf8cff|||r event")
   -- credit for older prices (Umbral Market's terms ask for it wherever prices show)
   c.credit = CreateFrame("Button", nil, c)
-  c.credit:SetPoint("BOTTOMRIGHT", -6, 3); c.credit:SetSize(130, 12)
+  c.credit:SetPoint("BOTTOMRIGHT", -10, 8); c.credit:SetSize(220, 16)
   c.credit.text = ns.Text(c.credit, "GoldOracleFont_Muted"); c.credit.text:SetAllPoints(); c.credit.text:SetJustifyH("RIGHT")
   c.credit.text:SetText("|cff66bbffData by Umbral Market|r")
   c.credit:SetScript("OnClick", function() ns.ShowLink("https://umbralmarket.com/forever", "Umbral Market") end)
   c.credit:Hide()
   c.hint = ns.Text(c, "GoldOracleFont_Muted")
-  c.hint:SetPoint("BOTTOMLEFT", 8, 3); c.hint:SetJustifyH("LEFT")
+  c.hint:SetPoint("BOTTOMLEFT", 10, 8); c.hint:SetJustifyH("LEFT")
   c.hint:SetText("wheel: zoom   drag: move   right-click: reset")
 
   -- crosshair (not pooled: always exists)
@@ -237,9 +238,9 @@ function ns.Chart(parent)
       label(shortMoney(v), "RIGHT", -4, Y(v), "RIGHT")
     end
     local fmt = (t1 - t0) > 20 * DAY and "%d %b" or "%a %d"
-    label(date(fmt, floor(t0)), "TOPLEFT", 0, -2, "LEFT")
-    label(date(fmt, floor((t0 + t1) / 2)), "TOP", W / 2, -2, "CENTER")
-    label(date(fmt, floor(t1)), "TOPRIGHT", W, -2, "RIGHT")
+    label(date(fmt, floor(t0)), "TOPLEFT", 0, -4, "LEFT")
+    label(date(fmt, floor((t0 + t1) / 2)), "TOP", W / 2, -4, "CENTER")
+    label(date(fmt, floor(t1)), "TOPRIGHT", W, -4, "RIGHT")
     if now >= t0 and now <= t1 then seg(X(now), 0, X(now), H, COLORS.now, 1) end
 
     -- price history
@@ -248,7 +249,8 @@ function ns.Chart(parent)
     end
     -- older days from Umbral Market are on screen: show the credit
     local m = ns.market
-    if m and m.umbralUntil and t0 < m.umbralUntil then self.credit:Show() end
+    local ext = math.max((m and m.umbralUntil) or 0, ns.db.pastUntil or 0)
+    if ext > 0 and t0 < ext then self.credit:Show() end
 
     -- forecast from the current price, dashed, with the likely range fainter
     local cur = p.cur or pts[#pts][2]
@@ -383,3 +385,44 @@ function ns.Chart(parent)
   c:SetScript("OnShow", function(self) if shown then self:SetForecast(shown, true) end end)
   return c
 end
+
+-- Chart window: opens when you click an item on the Forecast tab. Movable; Escape closes.
+local win
+function ns.ShowChart(p)
+  if not p then return end
+  if not win then
+    win = CreateFrame("Frame", "GoldOracleChart", UIParent, "BackdropTemplate")
+    win:SetSize(820, 480); win:SetPoint("CENTER", 0, 40)
+    win:SetFrameStrata("HIGH"); win:SetClampedToScreen(true)
+    if ns.Backdrop then ns.Backdrop(win, ns.Skin.bg, ns.Skin.accent) end
+    win:EnableMouse(true); win:SetMovable(true); win:RegisterForDrag("LeftButton")
+    win:SetScript("OnDragStart", win.StartMoving); win:SetScript("OnDragStop", win.StopMovingOrSizing)
+    tinsert(UISpecialFrames, "GoldOracleChart")
+    win.title = ns.Text(win, "GoldOracleFont_Title"); win.title:SetPoint("TOPLEFT", 14, -12)
+    win.title:SetPoint("RIGHT", -50, 0); win.title:SetJustifyH("LEFT")
+    if win.title.SetWordWrap then win.title:SetWordWrap(false) end
+    win.sub = ns.Text(win, "GoldOracleFont_Body"); win.sub:SetPoint("TOPLEFT", 14, -40)
+    win.sub:SetPoint("RIGHT", -14, 0); win.sub:SetJustifyH("LEFT")
+    if win.sub.SetWordWrap then win.sub:SetWordWrap(false) end
+    local close = ns.Button(win, "X", 26, 24, nil, "Close", "Escape also closes it.")
+    close:SetPoint("TOPRIGHT", -10, -10)
+    close:SetScript("OnClick", function() win:Hide() end)
+    win.chart = ns.Chart(win)
+    win.chart:SetPoint("TOPLEFT", 12, -66); win.chart:SetPoint("BOTTOMRIGHT", -12, 12)
+  end
+  local C = ns.C or {}
+  win.title:SetText((p.name or ("item " .. p.id)) .. (C.muted or "") .. "  " .. (p.horizon or 7) .. "-day forecast|r")
+  local range = (p.low and p.high) and string.format("  (likely %s - %s)", ns.Money(p.low), ns.Money(p.high)) or ""
+  win.sub:SetText(string.format("%s now -> %s %+.0f%%%s   [%s]", ns.Money(p.cur), ns.Money(p.target),
+    (p.pct or 0) * 100, range, p.signal or "HOLD"))
+  win.p = p
+  win:Show()
+  win.chart:SetForecast(p)
+end
+
+-- Keep an open chart window in step with the Forecast tab (horizon switches, new prices).
+function ns.UpdateChart(p)
+  if win and win:IsShown() and p and win.p and win.p.id == p.id then ns.ShowChart(p) end
+end
+
+function ns.ChartShown() return win and win:IsShown() and win.p and win.p.id or nil end

@@ -37,6 +37,30 @@ function ns.LoadMarket()
   ns.Print(string.format("Market data loaded (%s, %d items, %.0f h old).", m.factionHouse or "?", ns.CountKeys(m.items), ageH))
 end
 
+-- Past prices from tools/history_import.py (Data by Umbral Market): merged into the
+-- price history once per download.
+function ns.LoadPastPrices()
+  local pp = GoldOracle_PastPrices
+  if type(pp) ~= "table" or type(pp.items) ~= "table" or not pp.generated or pp.generated == 0 then return end
+  local db = ns.db
+  if pp.untilT then db.pastUntil = math.max(db.pastUntil or 0, pp.untilT) end
+  if db.pastGenerated == pp.generated then return end
+  local added, items = 0, 0
+  for id, pts in pairs(pp.items) do
+    local h = db.prices[id] or {}
+    db.prices[id] = h
+    local n = 0
+    for _, pt in ipairs(pts) do if insertSample(h, pt[1], pt[2]) then n = n + 1 end end
+    if n > 0 then
+      table.sort(h, function(a, b) return a[1] < b[1] end)
+      ns.CompactPrices(h)
+      added, items = added + n, items + 1
+    end
+  end
+  db.pastGenerated = pp.generated
+  ns.Print(string.format("Past prices loaded: %d prices for %d items (Data by Umbral Market).", added, items))
+end
+
 function ns.CountKeys(t) local n = 0; for _ in pairs(t) do n = n + 1 end; return n end
 
 -- Sell-through for one item. Returns nil without market data.

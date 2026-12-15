@@ -43,3 +43,12 @@ assert pts and all(t < NOW - 14 * DAY for t, _ in pts) and pts == sorted(pts), p
 assert hi.coverage(db)
 assert hi.update(db, dict(cfg, history_import=False), NOW, fetch=fake, force=True) is None   # can be switched off
 print("history import test: ok")
+
+# standalone run writes PastPrices.lua for the addon
+import tempfile  # noqa: E402
+d = tempfile.mkdtemp()
+n = hi.write_lua(db, d, {13463, 8846, 99999}, NOW)
+txt = open(os.path.join(d, "PastPrices.lua"), encoding="utf-8").read()
+assert n == 2 and "GoldOracle_PastPrices" in txt and "[13463] = {{" in txt and "Data by Umbral Market" in txt, txt[:300]
+assert "untilT =" in txt
+print("past prices file test: ok")
