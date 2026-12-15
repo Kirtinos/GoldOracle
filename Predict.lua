@@ -311,6 +311,21 @@ function ns.Signal(p)
   return "HOLD", "no clear move"
 end
 
+-- Changes from posts (hotfix posts, blue posts, the built-in history, pasted notes) that
+-- touch an item, newest first; not changes the addon spotted in game itself.
+local POST_DAYS = 7
+function ns.PostSignals(id, days)
+  local now, out = ns.Now(), {}
+  local name = ns.ItemName(id)
+  local lname = name and string.lower(name)
+  local from = now - (days or POST_DAYS) * 86400
+  for _, s in ipairs(ns.db.signals) do
+    if s.src ~= "seen in game" and (s.t or 0) >= from and sameItem(s, id, lname) then out[#out + 1] = s end
+  end
+  table.sort(out, function(a, b) return (a.t or 0) > (b.t or 0) end)
+  return out
+end
+
 -- Forecast every watched item and every item that has a signal.
 function ns.ForecastAll(horizon)
   local ids, seen = {}, {}

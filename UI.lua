@@ -39,7 +39,8 @@ end
 local main, list, detail, search
 local tiles = {}
 local filter, sortKey, sortDesc = "all", "change", true
-local FILTERS = { { "all", "All" }, { "BUY", "Buy" }, { "SELL", "Sell" }, { "rising", "Rising" }, { "falling", "Falling" }, { "watched", "Watched" } }
+local FILTERS = { { "all", "All" }, { "BUY", "Buy" }, { "SELL", "Sell" }, { "rising", "Rising" }, { "falling", "Falling" },
+  { "watched", "Watched" }, { "posts", "New posts", "Items touched by a hotfix or blue post in the last 7 days, newest first." } }
 
 local detailLinks = {}
 local function showDetail(p)
@@ -125,11 +126,11 @@ local function buildMain()
   main.filters = {}
   local x = 12
   for _, f in ipairs(FILTERS) do
-    local b = ns.Button(main, f[2], 74, 26, "tab")
+    local b = ns.Button(main, f[2], f[1] == "posts" and 110 or 74, 26, "tab", f[3] and f[2], f[3])
     b:SetPoint("TOPLEFT", x, y)
     b:SetScript("OnClick", function() filter = f[1]; ns.RefreshUI() end)
     main.filters[f[1]] = b
-    x = x + 78
+    x = x + (f[1] == "posts" and 114 or 78)
   end
   search = ns.EditBox(main, 200, 26)
   search:SetPoint("TOPRIGHT", -12, y)
@@ -145,7 +146,7 @@ local function buildMain()
       { key = "sig", label = "Signal", w = 60, sort = true },
       { key = "now", label = "Now", w = 95, justify = "RIGHT", sort = true },
       { key = "target", label = "Forecast", w = 95, justify = "RIGHT" },
-      { key = "range", label = "Likely range", w = 160, justify = "RIGHT" },
+      { key = "range", label = "Likely range", w = 160, justify = "RIGHT" },   -- "Latest post" in New posts
       { key = "change", label = "Change", w = 70, justify = "RIGHT", sort = true },
       { key = "conf", label = "Conf.", w = 50, justify = "RIGHT", sort = true },
     },
@@ -329,10 +330,28 @@ function ns.RefreshUI()
     end
     if sortDesc then return sorter(a, b) else return sorter(b, a) end
   end)
+  -- New posts: items touched by a post in the last 7 days, newest post first
+  local posts, nPosts = {}, 0
+  for _, p in ipairs(all) do
+    local ps = ns.PostSignals(p.id)
+    if ps[1] then posts[p.id] = ps; nPosts = nPosts + 1 end
+  end
+  main.filters.posts:SetText(nPosts > 0 and ("New posts (" .. nPosts .. ")") or "New posts")
+  if filter == "posts" and sortKey == "change" then          -- unless you sorted by a column
+    table.sort(all, function(a, b)
+      local ta, tb = posts[a.id] and posts[a.id][1].t or 0, posts[b.id] and posts[b.id][1].t or 0
+      if ta ~= tb then return ta > tb end
+      return math.abs(a.pct) > math.abs(b.pct)
+    end)
+  end
+  for _, c in ipairs(list.opts.cols) do
+    if c.key == "range" then c.label = (filter == "posts") and "Latest post" or "Likely range" end
+  end
   local items = {}
   for _, p in ipairs(all) do
     local keep = (filter == "all") or (p.signal == filter) or (filter == "rising" and p.label == "RISING")
       or (filter == "falling" and p.label == "FALLING") or (filter == "watched" and ns.db.watch[p.id])
+      or (filter == "posts" and posts[p.id] ~= nil)
     if keep and (q == "" or p.name:lower():find(q, 1, true)) then
       local col = COLORS()[p.label]
       items[#items + 1] = {
@@ -341,19 +360,28 @@ function ns.RefreshUI()
           name = p.name, sig = SIGNALS()[p.signal or "HOLD"],
           now = p.cur and ns.Money(p.cur) or C.muted .. "no price|r",
           target = p.target and (col .. ns.Money(p.target) .. "|r") or "",
-          range = p.low and (C.muted .. ns.Money(p.low) .. " - " .. ns.Money(p.high) .. "|r") or "",
+          range = (filter == "posts" and posts[p.id])
+            and string.format("%s%s|r %s", (posts[p.id][1].kind == "announce") and "|cff66bbff" or "|cffffc74d",
+              date("%d %b", posts[p.id][1].t), C.muted .. (posts[p.id][1].reason or "") .. "|r")
+            or (p.low and (C.muted .. ns.Money(p.low) .. " - " .. ns.Money(p.high) .. "|r") or ""),
           change = string.format("%s%+.0f%%|r", col, p.pct * 100),
           conf = string.format("%s%d%%|r", C.muted, math.floor(p.confidence * 100 + 0.5)),
         },
       }
     end
   end
-  list:SetItems(items, q ~= "" and "No items match your search." or "Nothing here yet. Open the auction house and press Price check.")
+  list:SetItems(items, q ~= "" and "No items match your search."
+    or (filter == "posts" and "No hotfix or blue post has touched your items in the last 7 days.")
+    or "Nothing here yet. Open the auction house and press Price check.")
   list:SetSortMark(sortKey, sortDesc)
   local sel = list:GetSelected()
   if not sel and items[1] then list.selected = items[1].key; list:Refresh(); sel = items[1] end
   showDetail(sel and sel.data)
 end
+
+-- for tests and slash commands
+function ns.SetForecastFilter(f) filter = f; ns.RefreshUI() end
+function ns.ForecastListItems() return list and list.items or {} end
 
 function ns.ToggleMain()
   if not main then buildMain() end

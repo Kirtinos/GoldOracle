@@ -739,3 +739,23 @@ do
   ns.SetForecastRows(before or 9)
   print("details resize check: ok")
 end
+-- New posts filter: only items touched by a post in the last 7 days, newest first
+do
+  local now = ns.Now()
+  ns.db.signals = {
+    { id = 13463, name = "Dreamfoil", kind = "craft", dir = -1, mag = 0.1, conf = 0.7, reason = "recipes need less of it", src = "2026-12-11 hotfix", t = now - 4 * 86400 },
+    { id = 13510, name = "Flask of the Titans", kind = "announce", dir = 1, mag = 0.05, conf = 0.4, reason = "blue post: Blackwing Lair coming", src = "Forever roadmap", t = now - 3600 },
+    { id = 8846, name = "Gromsblood", kind = "drop", dir = 1, mag = 0.1, conf = 0.7, reason = "old news", src = "old", t = now - 20 * 86400 },
+    { id = 13467, name = "Icecap", kind = "vendor", dir = 1, mag = 0.1, conf = 0.9, reason = "seen", src = "seen in game", t = now - 3600 },
+  }
+  ns.ShowPane("forecast")
+  ns.SetForecastFilter("posts")
+  local ids = {}
+  for _, it in ipairs(ns.ForecastListItems()) do ids[#ids + 1] = it.key end
+  assert(#ids == 2 and ids[1] == 13510 and ids[2] == 13463, "posts filter: " .. table.concat(ids, ","))
+  assert(ns.ForecastListItems()[1].cols.range:find("Blackwing Lair", 1, true), "latest post shown")
+  ns.SetForecastFilter("all")
+  print("new posts filter check: ok")
+end
+SlashCmdList.GOLDORACLE("posts"); SlashCmdList.GOLDORACLE("show"); SlashCmdList.GOLDORACLE("show")
+print("posts command check: ok")

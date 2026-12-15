@@ -9,7 +9,7 @@ local DEFAULTS = {
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.15.2"
+ns.VERSION = "0.15.3"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -174,7 +174,7 @@ function ns.ProcessExternalNews()
     end
   end
   if newPosts > 0 then
-    ns.Alert(string.format("%d new Blizzard post(s), %d price signals. Type /go to see forecasts.", newPosts, newSignals))
+    ns.Alert(string.format("%d new Blizzard post(s), %d price signals. Type /go posts to see the items.", newPosts, newSignals))
   end
 end
 
@@ -193,6 +193,7 @@ ns.ItemFromArg = itemFromArg
 local HELP = {
   { "Windows", {
     { "show", "open or close GoldOracle (or click the minimap coin)" },
+    { "posts", "items touched by a hotfix or blue post in the last 7 days" },
     { "farms", "best farms for your class and skills, by gold per hour" },
     { "operations", "(or /go ops) snipes, vendor snipes, Blackwater arbitrage, undercuts, resets, sell list" },
     { "ledger", "sales, purchases and profit for all your characters" },
@@ -286,6 +287,7 @@ local function slash(msg)
     for _, p in pairs(ns.panes) do if p:IsShown() then p:Hide(); any = true end end
     if not any then ns.ShowPane(ns.db.opts.lastPane or "forecast") end
   elseif cmd == "forecast" then ns.ShowPane("forecast")
+  elseif cmd == "posts" then ns.ShowPane("forecast"); ns.SetForecastFilter("posts")
   elseif cmd == "modules" then ns.ToggleModules()
   elseif cmd == "check" then ns.PrintHealth()
   elseif cmd == "data" then
