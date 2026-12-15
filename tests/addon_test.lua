@@ -725,3 +725,17 @@ do
   ns.UpdateChart(ns.Predict(id, 3))
   print("past prices + chart window check: ok")
 end
+-- details panel resize: fewer list rows = taller details; remembered; kept in range
+do
+  local before = ns.db.opts.forecastRows
+  ns.SetForecastRows(5)
+  assert(ns.db.opts.forecastRows == 5, "rows saved")
+  ns.SetForecastRows(1)
+  assert(ns.db.opts.forecastRows == 3, "at least 3 rows")
+  ns.SetForecastRows(99)
+  assert(ns.db.opts.forecastRows < 99 and ns.db.opts.forecastRows >= 3, "kept room for the details")
+  ns.SetForecastRows(12)
+  ns.RefreshUI()
+  ns.SetForecastRows(before or 9)
+  print("details resize check: ok")
+end

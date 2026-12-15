@@ -139,7 +139,7 @@ local function buildMain()
   search:HookScript("OnEditFocusLost", function(self) ph:SetShown(self:GetText() == "") end)
 
   list = ns.RowList(main, 12, y - 34, ns.WIN_W - 24, {
-    rows = 9, icon = true,
+    rows = ns.db.opts.forecastRows or 9, icon = true,
     cols = {
       { key = "name", label = "Item", w = 220, sort = true },
       { key = "sig", label = "Signal", w = 60, sort = true },
@@ -160,8 +160,54 @@ local function buildMain()
     menu = function(it) return itemMenu(it.data) end,
   })
 
+  -- Drag handle between the list and the details: drag up for bigger details, down for a
+  -- longer list. Remembered between sessions.
+  local listTop = -(y - 34)                       -- list's distance from the window top
+  local function maxRows()
+    local avail = ns.WIN_H - listTop - 46 - 14 - 90   -- keep at least ~90px of details
+    return math.max(3, math.floor((avail - ns.RowH()) / ns.RowH()))
+  end
+  local grip = CreateFrame("Button", nil, main)
+  grip:SetPoint("TOPLEFT", list.frame, "BOTTOMLEFT", 0, -1)
+  grip:SetPoint("TOPRIGHT", list.frame, "BOTTOMRIGHT", 0, -1)
+  grip:SetHeight(12)
+  local gl = grip:CreateTexture(nil, "ARTWORK")
+  gl:SetPoint("CENTER"); gl:SetSize(60, 3); gl:SetColorTexture(1, 1, 1, 0.18)
+  grip:SetScript("OnEnter", function(self)
+    gl:SetColorTexture(ns.Skin.accent[1], ns.Skin.accent[2], ns.Skin.accent[3], 0.9)
+    GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
+    GameTooltip:SetText("Drag to resize the details")
+    GameTooltip:Show()
+  end)
+  grip:SetScript("OnLeave", function()
+    if not grip.drag then gl:SetColorTexture(1, 1, 1, 0.18) end
+    GameTooltip:Hide()
+  end)
+  grip:SetScript("OnMouseDown", function(self, btn)
+    if btn ~= "LeftButton" then return end
+    local _, cy = GetCursorPosition()
+    self.drag = { y = cy / self:GetEffectiveScale(), rows = list:Rows() }
+    self:SetScript("OnUpdate", function(me)
+      local _, yy = GetCursorPosition()
+      local dy = me.drag.y - yy / me:GetEffectiveScale()          -- positive = dragged down
+      ns.SetForecastRows(me.drag.rows + math.floor(dy / ns.RowH() + 0.5))
+    end)
+  end)
+  grip:SetScript("OnMouseUp", function(self)
+    self:SetScript("OnUpdate", nil); self.drag = nil
+    gl:SetColorTexture(1, 1, 1, 0.18)
+  end)
+  function ns.SetForecastRows(n)
+    n = math.max(3, math.min(maxRows(), math.floor(n)))
+    if n == list:Rows() then return end
+    list:SetRows(n)
+    ns.db.opts.forecastRows = n
+  end
+  if list:Rows() > maxRows() then ns.SetForecastRows(maxRows()) end   -- e.g. after a bigger text size
+
   local panel = ns.Panel(main)
-  panel:SetPoint("TOPLEFT", 12, y - 34 - list:Height() - 6); panel:SetPoint("BOTTOMRIGHT", -12, 46)
+  panel:SetPoint("TOPLEFT", list.frame, "BOTTOMLEFT", 0, -14)
+  panel:SetPoint("BOTTOMRIGHT", -12, 46)
   detail = ns.Text(panel)
   detail:SetPoint("TOPLEFT", 10, -8); detail:SetPoint("BOTTOMRIGHT", -10, 8)
   detail:SetJustifyH("LEFT"); detail:SetJustifyV("TOP"); detail:SetSpacing(3)

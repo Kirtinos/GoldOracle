@@ -353,9 +353,9 @@ function ns.RowList(parent, x, y, width, opts)
     top = 0
   end
 
-  -- rows
+  -- rows (made on demand, so the list can grow: L:SetRows)
   L.rows = {}
-  for r = 1, opts.rows do
+  local function makeRow(r)
     local row = CreateFrame("Button", nil, f)
     row:SetPoint("TOPLEFT", 0, top - (r - 1) * rh); row:SetSize(width - 8, rh)
     row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -412,6 +412,7 @@ function ns.RowList(parent, x, y, width, opts)
     end)
     L.rows[r] = row
   end
+  for r = 1, opts.rows do makeRow(r) end
 
   -- scrollbar
   local track = f:CreateTexture(nil, "BACKGROUND")
@@ -437,7 +438,7 @@ function ns.RowList(parent, x, y, width, opts)
 
   function L:Refresh()
     for r, row in ipairs(self.rows) do
-      local it = self.items[r + self.offset]
+      local it = (r <= opts.rows) and self.items[r + self.offset] or nil
       row.item = it
       if it then
         for _, c in ipairs(opts.cols) do row.cells[c.key]:SetText(it.cols[c.key] or "") end
@@ -448,7 +449,7 @@ function ns.RowList(parent, x, y, width, opts)
         local sel = self.selected ~= nil and it.key == self.selected
         row.sel:SetShown(sel); row.bar:SetShown(sel)
         row:Show()
-      elseif r == 1 and self.empty then
+      elseif r == 1 and self.empty and r <= opts.rows then
         for _, c in ipairs(opts.cols) do row.cells[c.key]:SetText("") end
         row.cells[opts.cols[1].key]:SetWidth(width - 40)
         row.cells[opts.cols[1].key]:SetText(ns.C.muted .. self.empty .. "|r")
@@ -485,6 +486,19 @@ function ns.RowList(parent, x, y, width, opts)
   end
 
   function L:Height() return (hasHeader and rh or 0) + opts.rows * rh end
+
+  -- Show n rows (the list's height follows; extra rows are made when first needed).
+  function L:SetRows(n)
+    n = max(1, floor(n))
+    if n == opts.rows then return end
+    for r = #self.rows + 1, n do makeRow(r) end
+    opts.rows = n
+    f:SetHeight(self:Height())
+    local maxOff = max(0, #self.items - n)
+    if self.offset > maxOff then self.offset = maxOff end
+    self:Refresh()
+  end
+  function L:Rows() return opts.rows end
   return L
 end
 
