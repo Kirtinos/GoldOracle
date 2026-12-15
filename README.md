@@ -143,11 +143,16 @@ age. Each item's forecast panel shows the changes that touched it.
 To update, close WoW, delete the old `GoldOracle` folder in AddOns, unzip the new one
 and start WoW. Nothing is lost, because none of your history lives in the addon folder:
 
+**Restart the game after updating, don't just `/reload`.** WoW only loads files that
+existed when the game started. When an update adds a file, a `/reload` leaves it out and
+those parts look empty or broken (your data is still safe on disk). GoldOracle tells you
+when this happens: "Update not finished: restart WoW".
+
 | What | Where it's kept |
 |---|---|
 | Prices, forecasts and grades, ledger, farm sessions, goals, alerts, events, settings | WoW saves these in `WTF\Account\<account>\SavedVariables\GoldOracle.lua` |
 | Companion settings (`config.ini`), market history, fetched news | `%LOCALAPPDATA%\GoldOracle` |
-| Daily backups of the WoW file above (last 14 days) | `%LOCALAPPDATA%\GoldOracle\backups` |
+| Daily backups of the WoW file above (last 14 days) | `%LOCALAPPDATA%\GoldOracle\backups`: made by `run_companion.bat`, `import_past_prices.bat` or `backup_now.bat` (no Battle.net keys needed) |
 
 - After an update, the addon prints what it kept, for example "Updated 0.8 -> 0.9.1.
   Your history is kept: ...". `/go data` shows the same any time.

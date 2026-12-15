@@ -167,6 +167,12 @@ def run_once(args):
     print(f"[{stamp}] {len(posts)} matching post(s), {added} new. NewsData.lua now holds {total}.")
     if added:
         print("        In game: /reload (or log in) to analyze them.")
+    # copy GoldOracle's saved data (ledger, history, settings) outside the WoW folder
+    try:
+        if common.backup_saved_variables(args.addon_dir, getattr(args, "wtf_dir", "")):
+            print(f"        Saved data backed up to {os.path.join(common.ensure_data_dir(), 'backups')}")
+    except OSError as e:
+        print(f"        Backup skipped: {e}")
 
 
 def main():
@@ -184,6 +190,7 @@ def main():
         cp.read(common.find_config(args.config), encoding="utf-8")
         args.addon_dir = cp.get("game", "addon_dir", fallback=args.addon_dir).strip() or args.addon_dir
         args.region = cp.get("game", "region", fallback=args.region).strip().lower() or args.region
+        args.wtf_dir = cp.get("game", "wtf_dir", fallback="").strip()
     if not os.path.isdir(args.addon_dir):
         sys.exit(f"Addon folder not found: {args.addon_dir}\nPass --addon-dir with the GoldOracle folder path.")
     while True:

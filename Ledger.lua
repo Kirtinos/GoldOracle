@@ -167,7 +167,8 @@ local function itemNameFromLocation(loc)
   local ok, id = pcall(C_Item.GetItemID, loc)
   if not ok or not id then return nil, nil end
   local name = ns.ItemName(id)
-  if not name and C_Item.GetItemNameByID then name = C_Item.GetItemNameByID(id) end
+  if (not name or name == "") and C_Item.GetItemNameByID then name = C_Item.GetItemNameByID(id) end
+  if name == "" then name = nil end      -- not loaded yet: the ledger fills it in from the id later
   return name, id
 end
 
@@ -176,13 +177,13 @@ function ns.HookPosts()
   if C_AuctionHouse.PostCommodity then
     hooksecurefunc(C_AuctionHouse, "PostCommodity", function(loc, duration, quantity, unitPrice)
       local name, id = itemNameFromLocation(loc)
-      if name then addEvent({ type = "posted", name = name, id = id, qty = quantity or 1, price = unitPrice }) end
+      if name or id then addEvent({ type = "posted", name = name, id = id, qty = quantity or 1, price = unitPrice }) end
     end)
   end
   if C_AuctionHouse.PostItem then
     hooksecurefunc(C_AuctionHouse, "PostItem", function(loc, duration, quantity, bid, buyout)
       local name, id = itemNameFromLocation(loc)
-      if name then addEvent({ type = "posted", name = name, id = id, qty = quantity or 1, price = buyout or bid }) end
+      if name or id then addEvent({ type = "posted", name = name, id = id, qty = quantity or 1, price = buyout or bid }) end
     end)
   end
 end
@@ -204,6 +205,14 @@ function ns.LedgerOnLoot(msg)
 end
 
 -- Reports ----------------------------------------------------------------------------
+-- An entry's item name; entries saved before the name was loaded get it from the id
+-- (and keep it, so it only has to be looked up once).
+local function entryName(e)
+  if e.name and e.name ~= "" then return e.name end
+  local n = e.id and (ns.ItemName(e.id) or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(e.id)))
+  if n and n ~= "" then e.name = n; return n end
+  return e.id and ("item " .. e.id) or "unknown item"
+end
 function ns.LedgerReport(days)
   local from = days and (ns.Now() - days * DAY) or 0
   local r = { income = 0, cut = 0, spent = 0, profit = 0, byStrat = {}, byChar = {}, items = {} }
@@ -217,7 +226,8 @@ function ns.LedgerReport(days)
   end
   for _, e in ipairs(L().events) do
     if e.t >= from then
-      local it = item(e.name)
+      local it = item(entryName(e))
+      it.id = it.id or e.id
       local ch = r.byChar[e.char] or { net = 0, spent = 0 }
       r.byChar[e.char] = ch
       if e.type == "sold" then
@@ -390,7 +400,7 @@ local function itemItems()
   for _, it in ipairs(list) do
     local left = it.sold + it.expired + it.cancelled
     local e = ns.nameByLower and ns.nameByLower[string.lower(it.name)]
-    out[#out + 1] = { key = it.name, itemID = e and e.id, title = it.name, cols = {
+    out[#out + 1] = { key = it.name, itemID = it.id or (e and e.id), title = it.name, cols = {
       name = it.name, sold = tostring(it.sold), earned = money(it.net), cost = it.cost > 0 and ns.Money(it.cost) or "-",
       profit = money(it.net - it.cost, true), rate = left > 0 and string.format("%.0f%%", it.sold / left * 100) or "-",
       unsold = tostring(it.expired + it.cancelled) } }

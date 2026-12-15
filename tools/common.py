@@ -63,7 +63,7 @@ def saved_variable_files(addon_dir, configured=""):
 
 
 def backup_saved_variables(addon_dir, configured=""):
-    """One copy per account per day; keeps the last 14 days."""
+    """One copy per account per day (refreshed when the save file changes); keeps the last 14 days."""
     root = os.path.join(ensure_data_dir(), "backups")
     made = 0
     for sv in saved_variable_files(addon_dir, configured):
@@ -71,7 +71,8 @@ def backup_saved_variables(addon_dir, configured=""):
         folder = os.path.join(root, account)
         os.makedirs(folder, exist_ok=True)
         target = os.path.join(folder, time.strftime("GoldOracle-%Y-%m-%d.lua"))
-        if not os.path.exists(target) and os.path.getsize(sv) > 0:
+        fresh = not os.path.exists(target) or os.path.getmtime(sv) > os.path.getmtime(target)
+        if fresh and os.path.getsize(sv) > 0:
             shutil.copy2(sv, target)
             made += 1
         old = sorted(glob.glob(os.path.join(folder, "GoldOracle-*.lua")))

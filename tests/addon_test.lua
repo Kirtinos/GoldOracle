@@ -803,3 +803,31 @@ do
   ns.SetLedgerView("overview", false)
   print("money record check: ok (" .. #ns.db.money.tx .. " transactions)")
 end
+-- your real save file had posts with blank names: they get names from the item id
+do
+  local saved = ns.db.ledger.events
+  ns.db.ledger.events = {
+    { type = "posted", name = "", id = 8846, qty = 5, t = ns.Now(), char = "Zug" },
+    { type = "posted", name = "", id = 777777, qty = 1, t = ns.Now(), char = "Zug" },
+    { type = "sold", name = "Gromsblood", id = 8846, qty = 5, net = 30000, cost = 0, strat = "looted", t = ns.Now(), char = "Zug" },
+  }
+  local r = ns.LedgerReport(7)
+  assert(r.items["Gromsblood"] and r.items["Gromsblood"].posted == 5 and r.items["Gromsblood"].sold == 5, "blank name joined by id")
+  assert(r.items["item 777777"], "unknown id shown as item <id>")
+  assert(not r.items[""], "no blank row")
+  ns.db.ledger.events = saved
+  print("blank names check: ok")
+end
+-- files skipped by a /reload: stand-ins, and the ledger page still works
+do
+  local real = { ns.MoneySummary, ns.MoneyCats, ns.Chart }
+  ns.MoneySummary, ns.Chart = nil, nil
+  local missing = ns.CheckFiles()
+  local found = false
+  for _, m in ipairs(missing) do if m == "Money.lua" then found = true end end
+  assert(found, "missing Money.lua reported")
+  assert(type(ns.MoneySummary(7)) == "table", "money stand-in")
+  ns.MoneySummary, ns.MoneyCats, ns.Chart = real[1], real[2], real[3]
+  assert(#ns.CheckFiles() == 0, "all files present")
+  print("missing files check: ok")
+end

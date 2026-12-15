@@ -171,6 +171,8 @@ def main():
     n = write_lua(db, cfg["addon_dir"], fetch_auctions.interest_ids(cfg), now)
     print(f"  PastPrices.lua written with {n} items. In game: /reload or log in.")
     print("  " + CREDIT)
+    if common.backup_saved_variables(cfg["addon_dir"], cfg["wtf_dir"]):
+        print(f"  Saved data backed up to {os.path.join(common.ensure_data_dir(), 'backups')}")
 
 
 if __name__ == "__main__":

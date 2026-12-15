@@ -10,7 +10,7 @@ local DEFAULTS = {
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.16.0"
+ns.VERSION = "0.16.1"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -417,6 +417,46 @@ GoldOracle_OnAddonCompartmentClick = function(_, button)
   end, "addons list click")()
 end
 
+-- Files added by an update only load when the game starts: a /reload after unzipping a
+-- new version leaves them out. Check one function per file; if one is missing, put a
+-- harmless stand-in in its place so the rest keeps working, and say what to do.
+local FILE_CHECK = {
+  { "Announce.lua", "ParseAnnouncement", "SaveAnnouncedEvents" },
+  { "Chart.lua", "Chart", "ShowChart", "UpdateChart", "ChartShown" },
+  { "Money.lua", "MoneyHooks", "MoneyInit", "OnMoneyTx", "MoneyContext", "MoneyMark", "MoneyQuestReward",
+    "MoneySummary", "RecordWorth", "ClassifyMoney", "SaleCategory" },
+  { "History.lua", "LoadHistory", "HistoryFor", "HistoryURL", "PrintHistory" },
+  { "Health.lua", "LoginHealth", "PrintHealth" },
+  { "FarmsData.lua" },
+}
+function ns.CheckFiles()
+  local missing = {}
+  for _, f in ipairs(FILE_CHECK) do
+    local gone = false
+    for i = 2, #f do
+      if ns[f[i]] == nil then gone = true; ns[f[i]] = function() end end
+    end
+    if f[1] == "FarmsData.lua" and type(ns.Farms) ~= "table" then gone = true; ns.Farms = {}; ns.FallbackPrice = ns.FallbackPrice or {} end
+    if gone then missing[#missing + 1] = f[1] end
+  end
+  if type(GoldOracle_PastPrices) ~= "table" then GoldOracle_PastPrices = { generated = 0, items = {} } end
+  local gone = {}
+  for _, m in ipairs(missing) do gone[m] = true end
+  if gone["Money.lua"] then
+    ns.MoneySummary = function() return { inTotal = 0, outTotal = 0, net = 0, cats = {}, byChar = {}, n = 0 } end
+    ns.MoneyCats, ns.MoneyCatByKey = ns.MoneyCats or {}, ns.MoneyCatByKey or {}
+  end
+  if gone["Chart.lua"] then
+    ns.Chart = function(parent)
+      local f = CreateFrame("Frame", nil, parent)
+      f.SetForecast, f.SetSeries = function() end, function() end
+      return f
+    end
+  end
+  ns.missingFiles = missing
+  return missing
+end
+
 -- Events --------------------------------------------------------------------------
 local f = CreateFrame("Frame")
 -- Register an event; if a patch removed it, remember that for /go check instead of erroring.
@@ -429,6 +469,7 @@ listen("PLAYER_LOGIN")
 f:SetScript("OnEvent", function(_, event, ...)
   if event == "ADDON_LOADED" and ... == ADDON then
     GoldOracleDB = ns.InitDB(GoldOracleDB)
+    ns.CheckFiles()
     local regionID = GetCurrentRegion and GetCurrentRegion()
     ns.region = ns.db.opts.region or ((regionID == 3) and "EU" or "US")
     ns.ApplyStyle()
@@ -465,6 +506,12 @@ f:SetScript("OnEvent", function(_, event, ...)
     ns.ResumeSession()
     ns.MinimapButton()
     if not ns.db.opts.bindAsked then ns.db.opts.bindAsked = true; C_Timer.After(6, function() ns.BindKey(false) end) end
+    if ns.missingFiles and #ns.missingFiles > 0 then
+      C_Timer.After(3, function()
+        ns.Alert("Update not finished: restart WoW (a /reload doesn't load new files). Your data is safe.")
+        ns.Print("Not loaded yet: " .. table.concat(ns.missingFiles, ", ") .. ". Close the game fully and start it again.")
+      end)
+    end
     C_Timer.After(5, function()
       ns.LoginHealth()
       ns.LoadHistory()
