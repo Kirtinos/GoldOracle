@@ -9,7 +9,7 @@ local DEFAULTS = {
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.12.6"
+ns.VERSION = "0.12.7"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 

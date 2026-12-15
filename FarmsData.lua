@@ -10,7 +10,7 @@
 -- were hotfixed and are left out.
 local _, ns = ...
 
-ns.FarmsDataVersion = 1   -- 2026-12-15: launch spots, Dec 2026 starting prices
+ns.FarmsDataVersion = 2   -- 2026-12-15: launch spots, Dec 2026 starting prices
 
 local G, S = 10000, 100
 
@@ -39,7 +39,8 @@ local EXTRA = {
 }
 for id, name in pairs(EXTRA) do if not ns.Items[id] then ns.Items[id] = { name = name, cat = "other" } end end
 
--- risk: world PvP danger on the PvP ruleset. 1 = instance or quiet, 2 = some, 3 = contested.
+-- risk: world PvP danger while farming on the PvP ruleset. 1 = instance or quiet, 2 = some, 3 = contested.
+-- Dungeons are always 1: you are instanced the whole time you farm.
 -- prof: gathering skill required. classes: nil = any class.
 -- bonus: extra yields if you also have that profession.
 ns.Farms = {
@@ -101,7 +102,7 @@ ns.Farms = {
     raw = 12 * G, yields = { [14047] = 60 } },
   { key = "mage_zf", name = "Zul'Farrak with a tank", zone = "Zul'Farrak", level = 50, risk = 1, classes = { MAGE = true },
     raw = 25 * G, yields = { [4338] = 30 }, note = "Group farm: needs a tank. Split the gold." },
-  { key = "rogue_brd", name = "BRD pickpocket route", zone = "Blackrock Depths", level = 58, risk = 2, classes = { ROGUE = true },
+  { key = "rogue_brd", name = "BRD pickpocket route", zone = "Blackrock Depths", level = 58, risk = 1, classes = { ROGUE = true },
     raw = 50 * G, yields = { [11370] = 2 },
     note = "Players report 45-55 g/h, about 55-65 with two easy bosses. The mountain outside is contested." },
   { key = "rogue_strat", name = "Stratholme chests and pickpocket", zone = "Stratholme", level = 60, risk = 1, classes = { ROGUE = true },
