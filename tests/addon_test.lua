@@ -1,0 +1,395 @@
+-- GoldOracle end-to-end test: runs the whole addon against a simulated WoW API.
+-- Run with tests/run_tests.sh (builds a tiny Lua 5.4 host). Prints a long log; a Lua
+-- error makes the run fail.
+ADDON_DIR = (os.getenv("GOLDORACLE_DIR") or "..") .. "/"
+FIXTURES = ADDON_DIR .. "tests/fixtures/"
+-- Minimal WoW API stubs
+NOW = 1765900000  -- mid Dec 2025-ish epoch; only differences matter
+local function mock() local t = {}; return setmetatable(t, {__index=function(_, k)
+  if k=="GetStringHeight" then return function() return 100 end end
+  return function() return mock() end end}) end
+local frames = {}
+function CreateFrame() local f = mock(); local h = {}
+  rawset(f, "SetScript", function(self, ev, fn) h[ev]=fn end)
+  rawset(f, "Fire", function(self, ...) if h.OnEvent then h.OnEvent(self, ...) end end)
+  rawset(f, "Click", function(self) if h.OnClick then h.OnClick(self) end end)
+  local txt; rawset(f, "SetText", function(self, t) txt = t end); rawset(f, "GetText", function() return txt end)
+  frames[#frames+1]=f; return f end
+UIParent, UISpecialFrames = mock(), {}
+function CreateFont(name) local f = mock(); _G[name] = f; return f end
+function CreateColor(r, g, b, a) return {r, g, b, a} end
+local T0 = 1000; function GetTime() T0 = T0 + 0.1; return T0 end
+function IsShiftKeyDown() return false end
+DEFER = {}
+tinsert = table.insert
+function time(t) if t then return os.time(t) end return NOW end
+unpack = table.unpack
+function UnitClass() return "Mage", CLASS or "MAGE" end
+function GetProfessions() return 1, 2, nil, nil end
+function GetProfessionInfo(i) return ({"Herbalism","Alchemy"})[i], nil, 250 end
+MONEY = 1000000
+function GetMoney() return MONEY end
+function GetRealZoneText() return "Felwood" end
+LOOT_ITEM_SELF = "You receive loot: %s."
+LOOT_ITEM_CREATED_SELF = "You create: %s."
+function UnitName() return "Zug" end
+function UnitFactionGroup() return "Horde" end
+local hooks = {}
+function hooksecurefunc(t, k, fn) hooks[k] = fn end
+MAIL = {}
+function GetInboxNumItems() return #MAIL end
+function GetInboxHeaderInfo(i) local m = MAIL[i]; return nil, nil, "AH", m.subject, m.money, 0, m.days, m.item ~= nil end
+function GetInboxInvoiceInfo(i) local m = MAIL[i]; return m.inv, m.name, "Buyer", 0, m.buyout, 0, m.cut, 0, 0, m.count end
+function GetInboxItem(i) local m = MAIL[i]; return m.name, m.id, nil, m.count end
+dofile(FIXTURES .. "MarketData.lua")
+LOOT_ITEM_PUSHED_SELF = "You receive item: %s."
+date = os.date
+SlashCmdList = {}
+local printed = {}
+function print(...) local t={} for i=1,select('#',...) do t[#t+1]=tostring(select(i,...)) end
+  local s=table.concat(t," "); printed[#printed+1]=s; io.write(s:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""),"\n") end
+C_Timer = { After=function(d, fn) if d == 0 then DEFER[#DEFER+1] = fn elseif d < 60 then fn() end end, NewTicker=function(_, fn) TICK = fn; return {Cancel=function() TICK = nil end} end }
+function GetCurrentRegion() return 3 end
+Enum = { AuctionHouseSortOrder={Price=0}, TooltipDataType={Item=0} }
+TooltipDataProcessor = { AddTooltipPostCall=function() end }
+local vendorPrices = { [13468]=1000, [8846]=200 }
+C_Item = { GetItemInfo=function(id) local n = id==8846 and "Gromsblood" or ("Item"..id)
+  return n,nil,nil,nil,nil,nil,nil,nil,nil,nil, vendorPrices[id] or 50 end, RequestLoadItemDataByID=function() end }
+C_Item.GetItemID = function(loc) return loc.id end
+C_Item.GetItemInfoInstant = function(id) return id, nil, nil, nil, nil, (id == 9999 and 2 or 7) end
+local oldInfo = C_Item.GetItemInfo
+C_Item.GetItemInfo = function(id) if id == 9999 then return "Junk Sword",nil,nil,nil,nil,nil,nil,nil,nil,nil,2000 end return oldInfo(id) end
+ROWS, CALLS = {}, {}
+C_Container = { GetContainerNumSlots=function(b) return b==0 and 2 or 0 end,
+  GetContainerItemInfo=function(b, s) return ({ {itemID=8846, stackCount=40}, {itemID=13468, stackCount=2} })[s] end }
+local commodity = {}
+C_AuctionHouse = {
+  GetNumCommoditySearchResults=function(id) return commodity[id] and 1 or 0 end,
+  GetCommoditySearchResultInfo=function(id) return {unitPrice=commodity[id]} end,
+  IsThrottledMessageSystemReady=function() return true end,
+  MakeItemKey=function(id) return {itemID=id} end, SendSearchQuery=function() end, PostCommodity=function() end, PostItem=function() end,
+  GetNumCommoditySearchResults=function(id) return #(ROWS[id] or {}) end,
+  GetCommoditySearchResultInfo=function(id, i) return ROWS[id][i] end,
+  SendSearchQuery=function(key) SEARCHED=key.itemID; if ROWS[key.itemID] then core:Fire("COMMODITY_SEARCH_RESULTS_UPDATED", key.itemID) end end,
+  StartCommoditiesPurchase=function(id, q) CALLS[#CALLS+1]="start "..id.." x"..q end,
+  ConfirmCommoditiesPurchase=function(id, q) CALLS[#CALLS+1]="confirm "..id.." x"..q end,
+  CancelCommoditiesPurchase=function() CALLS[#CALLS+1]="cancelquote" end,
+  CancelAuction=function(aid) CALLS[#CALLS+1]="cancel "..aid end,
+  QueryOwnedAuctions=function() end,
+  GetNumOwnedAuctions=function() return 1 end,
+  GetOwnedAuctionInfo=function() return {auctionID=777, itemKey={itemID=8846}, quantity=10, buyoutAmount=10*7500, status=0} end,
+  GetNumReplicateItems=function() return 2 end,
+  GetReplicateItemInfo=function(i) if i==0 then return "Junk Sword",nil,1,nil,nil,nil,nil,nil,nil,500,nil,nil,nil,"Other",nil,nil,9999 end
+    return "Gromsblood",nil,10,nil,nil,nil,nil,nil,nil,10*6900,nil,nil,nil,"Other",nil,nil,8846 end,
+}
+local recipeQty = { gb=30, so=10 }
+RECIPES = {
+  [17635] = function() return { name="Flask of the Titans", outputItemID=13510, quantityMin=1, reagentSlotSchematics={
+    {quantityRequired=1, reagents={{itemID=13468}}}, {quantityRequired=recipeQty.gb, reagents={{itemID=8846}}},
+    {quantityRequired=recipeQty.so, reagents={{itemID=13423}}} } } end,
+  [17187] = function() return { name="Transmute: Arcanite", outputItemID=12360, quantityMin=1, reagentSlotSchematics={
+    {quantityRequired=1, reagents={{itemID=12363}}}, {quantityRequired=1, reagents={{itemID=12359}}} } } end,
+  [20034] = function() return { name="Enchant Weapon - Crusader", reagentSlotSchematics={
+    {quantityRequired=4, reagents={{itemID=16204}}}, {quantityRequired=2, reagents={{itemID=14344}}} } } end,
+}
+local recipeQty = { gb=30, so=10 }
+C_TradeSkillUI = { GetAllRecipeIDs=function() return {17635, 17187, 20034} end,
+  GetRecipeSchematic=function(id) return RECIPES[id]() end,
+  GetRecipeCooldown=function(id) if id == 17187 then return CDLEFT or 0 end return 0 end,
+  GetBaseProfessionInfo=function() return { professionName = "Alchemy" } end }
+-- Fake companion output (my own sample wording, written in the style of hotfix notes)
+GoldOracle_ExternalNews = { generated=NOW, posts = {
+ { id="eu-1-1", title="WoW Forever Hotfixes - test", date=NOW-2*86400, text=[[
+Professions
+Flask of the Titans now requires 20 Gromsblood and 6 Stonescale Oil (down from 30 and 10).
+Raid flasks now require 28 materials instead of 42.
+The duration of 30-minute stat elixirs has been increased from 30 minutes to 1 hour.
+The Damaged Undermine Supply Crate now contains Dark Rune more often.
+Black Lotus remains at one per flask.
+The vendor sell price of Arcane Crystal has been reduced from 2.50g to 50s.
+Thorium Ore no longer drops from Scarlet Monastery chests.
+]] } } }
+
+local ADDON, ns = "GoldOracle", {}
+for _, f in ipairs({"Items","Style","Modules","NewsData_skip","Parser","History","Predict","Market","Events","Grading","Farms","Prices","Shocks","UI","Session","FarmUI","Ledger","Operations","OperationsUI","Planner","PlannerUI","Crafting","Alerts","Disenchant","ToolsUI","Core"}) do
+  if f ~= "NewsData_skip" then
+    local chunk = assert(loadfile(ADDON_DIR .. f .. ".lua"))
+    chunk(ADDON, ns)
+  end
+end
+core = frames[#frames]
+core:Fire("ADDON_LOADED", "GoldOracle")
+print("region:", ns.region)
+-- seed price history: Titans rising
+for i=0,5 do ns.db.prices[13510] = ns.db.prices[13510] or {}; table.insert(ns.db.prices[13510], {NOW-3*86400+i*12*3600, 300000+i*8000}) end
+commodity[13468] = 140000
+core:Fire("PLAYER_LOGIN")   -- processes external news + vendor snapshot
+print("signals:", #ns.db.signals)
+for _, s in ipairs(ns.db.signals) do print(string.format("  %-28s %s %.2f conf %.2f  %s", s.name, s.dir>0 and "UP  " or "DOWN", s.mag, s.conf, s.reason)) end
+
+core:Fire("AUCTION_HOUSE_SHOW")
+core:Fire("COMMODITY_SEARCH_RESULTS_UPDATED", 13468)
+print("BL price:", ns.Money(ns.CurrentPrice(13468)))
+
+-- in-game recipe change detection
+core:Fire("TRADE_SKILL_SHOW")
+recipeQty.gb, recipeQty.so = 20, 6
+core:Fire("TRADE_SKILL_SHOW")
+-- silent vendor change
+vendorPrices[8846] = 50; ns.CheckVendorPrice(8846)
+-- re-processing news must not duplicate
+local before = #ns.db.signals; ns.ProcessExternalNews(); assert(#ns.db.signals == before, "dup!")
+print("\nFORECASTS")
+for _, p in ipairs(ns.ForecastAll()) do print(ns.FormatForecast(p, true)) end
+SlashCmdList.GOLDORACLE("explain Black Lotus")
+print("\nBEST FARMS (mage + herbalism, before any scans)")
+SlashCmdList.GOLDORACLE("best")
+-- prices arrive from a scan
+for id, p in pairs({[8846]=7000, [13463]=7000, [13466]=8000, [14256]=20000, [14047]=800}) do commodity[id]=p; core:Fire("COMMODITY_SEARCH_RESULTS_UPDATED", id) end
+print("\nafter scan:"); SlashCmdList.GOLDORACLE("best")
+-- a measured 1-hour session on the Felwood herb loop
+core:Fire("ZONE_CHANGED_NEW_AREA")
+core:Fire("AUCTION_HOUSE_CLOSED"); SlashCmdList.GOLDORACLE("farm start herb_felwood")
+for i=1,30 do core:Fire("CHAT_MSG_LOOT", "You receive loot: |cffffffff|Hitem:8846::::::::60:::::|h[Gromsblood]|h|rx2.") end
+core:Fire("CHAT_MSG_LOOT", "You receive loot: |cffffffff|Hitem:99999::::|h[Some New Herb]|h|r.")
+MONEY = MONEY + 40000; core:Fire("PLAYER_MONEY")
+core:Fire("MERCHANT_SHOW"); MONEY = MONEY + 500000; core:Fire("PLAYER_MONEY"); core:Fire("MERCHANT_CLOSED")
+core:Fire("PLAYER_DEAD"); SlashCmdList.GOLDORACLE("ganked")
+NOW = NOW + 3600
+SlashCmdList.GOLDORACLE("farm stop")
+print("\nafter my session:"); SlashCmdList.GOLDORACLE("best")
+local v = ns.FarmValue(ns.FarmByKey.herb_felwood)
+print("felwood measured hours", v.measuredHours, "deaths/h", v.deathsPerHour, "new herb rate", ns.FarmModel(ns.FarmByKey.herb_felwood).yields[99999])
+CLASS="ROGUE"; print("\nas rogue:"); SlashCmdList.GOLDORACLE("best")
+SlashCmdList.GOLDORACLE("farms")
+print("\nMARKET"); print(ns.SellLine(8846)); local mi = ns.MarketInfo(8846); print("neutral", mi.neutralMin)
+-- LEDGER: buy 20 Gromsblood, craft, loot, sell
+MAIL = { {subject="Auction won: Gromsblood", money=0, days=29.9, inv="buyer", name="Gromsblood", buyout=20*6000, count=20} }
+core:Fire("MAIL_SHOW"); core:Fire("MAIL_INBOX_UPDATE")
+core:Fire("CHAT_MSG_LOOT", "You create: |cffffffff|Hitem:13510::::|h[Flask of the Titans]|h|rx3.")
+hooks.PostCommodity({id=8846}, 1, 25, 7500)
+MAIL = { {subject="Auction successful: Gromsblood", money=25*7500*0.95, days=29.5, inv="seller", name="Gromsblood", buyout=25*7500, cut=25*7500*0.05, count=25},
+         {subject="Auction successful: Flask of the Titans", money=2*300000*0.95, days=29.5, inv="seller", name="Flask of the Titans", buyout=600000, cut=30000, count=2},
+         {subject="Auction expired: Flask of the Titans", money=0, days=29.4, name="Flask of the Titans", id=13510, count=1} }
+core:Fire("MAIL_INBOX_UPDATE"); core:Fire("MAIL_INBOX_UPDATE")  -- second scan must not duplicate
+for _, l in ipairs(ns.LedgerLines(7)) do print((l:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""))) end
+-- GRADING: forecasts logged now, prices a week later
+print("\nGRADING")
+print("logged", ns.LogPredictions(), "waiting", #ns.db.predLog)
+local start = NOW
+NOW = NOW + 7*86400 + 3600
+for _, e in ipairs(ns.db.predLog) do ns.RecordPrice(e.id, math.floor(e.cur * (1 + (e.pct < 0 and -0.15 or 0.02)))) end
+ns.GradePredictions()
+for _, l in ipairs(ns.AccuracyLines()) do print((l:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""))) end
+ns.RefreshUI()
+print("\nTRICKS")
+core:Fire("AUCTION_HOUSE_SHOW")
+ROWS[8846] = { {unitPrice=4000, quantity=30, auctionID=1}, {unitPrice=6900, quantity=50, auctionID=2}, {unitPrice=7500, quantity=10, auctionID=3, containsOwnerItem=true} }
+SlashCmdList.GOLDORACLE("snipe")
+for _ = 1, 400 do end
+-- run the ticker manually: emulate the queue by sending the search directly
+C_AuctionHouse.SendSearchQuery({itemID=8846})
+for _, d in ipairs(ns.deals) do print("deal", d.name, d.kind, d.qty, ns.Money(d.maxUnit), ns.Money(d.profit), d.why) end
+ns.db.lastFull = 0; core:Fire("REPLICATE_ITEM_LIST_UPDATE")
+for _, d in ipairs(ns.deals) do print("deal", d.name, d.kind, d.qty, ns.Money(d.maxUnit), ns.Money(d.profit)) end
+local a = ns.PostAdvice(8846); print("advice", ns.Money(a.price), a.duration, table.concat(a.notes, " | "))
+-- buy flow
+local before = #frames
+ns.ToggleOperations()
+local actBtn = frames[#frames]
+ns.FindForBuy(8846, 4000, 30)
+print("stage", ns.buy.stage, ns.buy.qty, ns.Money(ns.buy.total))
+actBtn:Click()
+core:Fire("COMMODITY_PRICE_UPDATED", 4000, 120000)
+print("stage", ns.buy.stage); actBtn:Click()
+core:Fire("COMMODITY_PURCHASE_SUCCEEDED")
+-- spend cap
+SlashCmdList.GOLDORACLE("set spend 5")
+ns.FindForBuy(8846, 4000, 30); print("capped qty", ns.buy.qty, ns.Money(ns.buy.total))
+SlashCmdList.GOLDORACLE("set spend 200")
+-- undercuts
+core:Fire("OWNED_AUCTIONS_UPDATED")
+for _, u in ipairs(ns.Undercuts()) do print("undercut", u.aid, ns.Money(u.mine), ns.Money(u.low), ns.Money(u.repost)) end
+print("calls:", table.concat(CALLS, ", "))
+for _, r in ipairs(ns.BagSellList()) do print("bag", r.id, r.count, ns.Money(r.total), r.advice.vendor and "vendor" or ns.Money(r.advice.price)) end
+for _, r in ipairs(ns.Resets()) do print("reset", r.id, r.units, ns.Money(r.cost), ns.Money(r.profit), r.days) end
+print("\nPLANNER")
+core:Fire("PLAYER_MONEY")
+ns.db.chars["Alt"] = { gold = 1500000, bags = { [13468] = 3 }, bank = {} }
+ns.db.goal = { kind = "gold", amount = 1000 * 10000, hours = 2, maxRisk = 2, deadline = NOW + 7 * 86400, days = 7 }
+for _, l in ipairs(ns.PlanLines(ns.MakePlan())) do print((l:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""))) end
+print("--")
+ns.db.goal = { kind = "item", id = 13468, qty = 20, hours = 1, maxRisk = 1 }
+for _, l in ipairs(ns.PlanLines(ns.MakePlan())) do print((l:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""))) end
+print("--")
+ns.db.goal = { kind = "kit", kit = ns.ParseKit("Flask of the Titans x1, Major Healing Potion x4, 13444 x2"), nights = 2, hours = 2, maxRisk = 3 }
+for _, l in ipairs(ns.PlanLines(ns.MakePlan())) do print((l:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""))) end
+print(ns.GoalProgressLine())
+ns.db.goal = { kind = "gold", amount = 100 * 10000, hours = 2, maxRisk = 2 }
+print(ns.GoalProgressLine())
+ns.TogglePlanner()
+-- exercise every window and the tooltip with mock frames
+ns.ToggleMain(); ns.RefreshUI(); ns.ToggleLedger(); ns.RefreshLedgerUI()
+local tt = { AddLine = function(_, s) print("TT", (tostring(s):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""))) end }
+local cb; TooltipDataProcessor.AddTooltipPostCall = function(_, f) cb = f end; ns.HookTooltip(); cb(tt, {id = 8846})
+print(ns.FormatForecast(ns.Predict(8846), true):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""))
+print("\nHELP")
+SlashCmdList.GOLDORACLE("")
+SlashCmdList.GOLDORACLE("show"); SlashCmdList.GOLDORACLE("farms"); SlashCmdList.GOLDORACLE("operations"); SlashCmdList.GOLDORACLE("plan"); SlashCmdList.GOLDORACLE("ledger")
+SlashCmdList.GOLDORACLE("minimap off"); SlashCmdList.GOLDORACLE("bogus")
+ns.RefreshUI(); ns.RefreshFarmUI(); ns.RefreshOperationsUI(); ns.RefreshLedgerUI(); ns.RefreshPlanner()
+print("panes:", ns.CountKeys(ns.panes))
+SlashCmdList.GOLDORACLE("ops"); SlashCmdList.GOLDORACLE("tricks")
+
+print("\nMODULES")
+SlashCmdList.GOLDORACLE("crafting")
+SlashCmdList.GOLDORACLE("module bogus")
+for _, k in ipairs({"crafting","cooldowns","alerts","disenchant","enchanting"}) do SlashCmdList.GOLDORACLE("module " .. k .. " on") end
+CDLEFT = 3600; core:Fire("TRADE_SKILL_SHOW")
+for _, r in ipairs(ns.CraftList()) do local e = r.eval; print("craft", r.rec.name, e.advice, ns.Money(e.cost), ns.Money(e.value or 0), e.profit and ns.Money(e.profit), "can", e.canMake) end
+for _, c in ipairs(ns.CooldownList()) do print("cd", c.char, c.name, c.ready, c.readyAt - NOW) end
+NOW = NOW + 3700; ns.CooldownLogin()
+for _, e in ipairs(ns.EnchantList()) do print("ench", e.short, ns.Money(e.cost), ns.Money(e.price)) end
+print(ns.EnchantTradeLine())
+SlashCmdList.GOLDORACLE("alert Black Lotus < 15g"); SlashCmdList.GOLDORACLE("alert 8846 > 2g50s"); SlashCmdList.GOLDORACLE("alert list")
+ns.RecordPrice(13468, 120000)
+SlashCmdList.GOLDORACLE("alert remove 2"); SlashCmdList.GOLDORACLE("alert bad")
+-- disenchant: green level 58 armor (id 5555) listed cheap
+local gi = C_Item.GetItemInfo
+C_Item.GetItemInfo = function(id) if id == 5555 then return "Green Boots", nil, 2, 58, nil, nil, nil, nil, nil, nil, 3000, 4 end return gi(id) end
+ns.db.prices[16204] = {{NOW, 9000}}; ns.db.prices[16203] = {{NOW, 40000}}
+ns.OperationsBeginScan("test"); ns.OperationsOnListing(5555, 5000, 1, "Green Boots"); ns.OperationsEndScan()
+for _, d in ipairs(ns.deals) do if d.kind == "disenchant" then print("DE deal", d.name, ns.Money(d.unit), ns.Money(d.ref), d.why) end end
+SlashCmdList.GOLDORACLE("module disenchant off")
+local n = 0; for _, d in ipairs(ns.deals) do if d.kind == "disenchant" then n = n + 1 end end; print("DE deals after off:", n)
+ns.ToggleTools(); ns.OpenTool("cooldowns"); ns.OpenTool("alerts"); ns.OpenTool("enchanting"); ns.OpenTool("crafting")
+SlashCmdList.GOLDORACLE("modules")
+for _, k in ipairs({"crafting","cooldowns","alerts","enchanting"}) do SlashCmdList.GOLDORACLE("module " .. k .. " off") end
+ns.ToggleTools()
+print("\nSNIPER")
+SlashCmdList.GOLDORACLE("set learn on"); SlashCmdList.GOLDORACLE("set smart on"); SlashCmdList.GOLDORACLE("set share 20")
+print("spend cap now", ns.Money(ns.SpendCap()))
+ns.StopScan(); ns.db.signals = {}; ns.buy = nil
+core:Fire("AUCTION_HOUSE_SHOW")
+-- typo: one listing at 1/20, then a normal ladder
+ROWS[8846] = { {unitPrice=300, quantity=5, auctionID=1}, {unitPrice=6000, quantity=40, auctionID=2}, {unitPrice=6200, quantity=40, auctionID=3} }
+C_AuctionHouse.SendSearchQuery({itemID=8846})
+for _, d in ipairs(ns.deals) do print("deal", d.name, d.kind, d.typo, d.qty, ns.Money(d.maxUnit), "relist", ns.Money(d.relist or 0), ns.Money(d.profit), string.format("%.0f%%", (d.roi or 0)*100), d.crash) end
+-- crash: five cheap listings
+ns.ClearDeals(); ns.lastTopDeal = nil
+ROWS[8846] = { {unitPrice=3000, quantity=5, auctionID=1}, {unitPrice=3100, quantity=5, auctionID=2}, {unitPrice=3150, quantity=5, auctionID=3}, {unitPrice=3200, quantity=5, auctionID=4}, {unitPrice=3300, quantity=5, auctionID=5}, {unitPrice=6000, quantity=40, auctionID=6} }
+C_AuctionHouse.SendSearchQuery({itemID=8846})
+for _, d in ipairs(ns.deals) do print("deal", d.name, d.kind, d.qty, "crash", d.crash, ns.Money(d.profit), table.concat(d.notes or {}, "; ")) end
+ns.buy = nil
+-- hotkey flow: find, buy, confirm
+CALLS = {}
+ns.KeyAction(); print("stage", ns.buy and ns.buy.stage)
+ns.KeyAction(); core:Fire("COMMODITY_PRICE_UPDATED", 3300, 3300*25)
+ns.KeyAction(); core:Fire("COMMODITY_PURCHASE_SUCCEEDED")
+print("calls", table.concat(CALLS, ", "), "deals left", #ns.deals)
+ns.ClearDeals(); ns.buy = nil
+-- Blackwater isolation
+GetSubZoneText = function() return "Gadgetzan" end
+core:Fire("AUCTION_HOUSE_SHOW")
+local before = #ns.db.prices[8846]
+ns.RecordPrice(8846, 1)
+print("faction history unchanged:", #ns.db.prices[8846] == before, "neutral", ns.db.nprices[8846][2])
+ROWS[8846] = { {unitPrice=3000, quantity=5, auctionID=1}, {unitPrice=6500, quantity=40, auctionID=2} }
+C_AuctionHouse.SendSearchQuery({itemID=8846})
+for _, d in ipairs(ns.deals) do print("deal", d.kind, d.why) end
+core:Fire("AUCTION_HOUSE_CLOSED")
+-- smart pass ordering
+ns.db.snipeStats = { [8846] = {passes=10, deals=6}, [13468] = {passes=12, deals=0} }
+core:Fire("AUCTION_HOUSE_SHOW"); SlashCmdList.GOLDORACLE("snipe")
+ns.ToggleSniperSettings(); ns.RefreshSniperSettings()
+ns.ToggleOperations(); ns.RefreshOperationsUI()
+core:Fire("AUCTION_HOUSE_CLOSED"); GetSubZoneText = function() return "Orgrimmar" end
+print("\nPREDICT")
+dofile(FIXTURES .. "MarketData.lua"); ns.db.marketGenerated = nil; ns.LoadMarket()
+ns.db.signals = {}
+for _, h in ipairs({1,3,7,30}) do
+  local p = ns.Predict(8846, h)
+  print(h, string.format("%+.1f%%", p.pct*100), ns.Money(p.cur), ns.Money(p.target), ns.Money(p.low), ns.Money(p.high), p.signal, p.signalWhy)
+end
+local p = ns.Predict(8846, 7)
+for _, r in ipairs(p.reasons) do print("  ", r.kind, string.format("%+.1f%%", r.v*100), r.text) end
+print((ns.FormatForecast(p, true):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r","")))
+SlashCmdList.GOLDORACLE("event add 2026-12-20 fire Molten Core opens")
+SlashCmdList.GOLDORACLE("event add bad")
+NOW_SAVE = NOW
+NOW = ns.ParseDate("2026-12-16")
+local e = ns.EventEffect(7068, 7); print("fire event effect over 7d", string.format("%+.1f%%", e*100))
+local e2 = ns.EventEffect(13510, 3); print("weekly raid effect flask 3d", string.format("%+.1f%%", e2*100))
+NOW = NOW_SAVE
+SlashCmdList.GOLDORACLE("event list")
+SlashCmdList.GOLDORACLE("horizon 3"); SlashCmdList.GOLDORACLE("horizon 5")
+ns.ToggleEvents(); ns.RefreshEventsUI()
+ns.ShowPane("forecast"); ns.RefreshUI()
+-- flips + grading short horizons
+ns.db.lastSignal = { [8846] = "HOLD" }; ns.db.watch[8846] = true
+ns.CheckSignalFlips()
+NOW = os.time() + 7200; ns.db.prices[8846] = {{NOW - 3600, 6900}}; ns.db.predLog = {}; print("logged", ns.LogPredictions())
+NOW = NOW + 86400 + 60; ns.RecordPrice(8846, 7000)
+for _, e in ipairs(ns.db.predLog) do print("log", e.id, e.t, e.p1, NOW - e.t, ns.PriceAt(e.id, e.t + 86400, 8*3600)) end
+ns.GradePredictions(); print("short", #(ns.db.gradesShort or {}))
+for _, l in ipairs(ns.AccuracyLines()) do print((l:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""))) end
+SlashCmdList.GOLDORACLE("explain Gromsblood")
+SlashCmdList.GOLDORACLE("data")
+ns.db.addonVersion = "0.8"
+core:Fire("PLAYER_LOGIN")
+
+print("\nUI2")
+ns.ShowPane("forecast"); ns.RefreshUI()
+-- progress: price check
+core:Fire("AUCTION_HOUSE_CLOSED"); GetSubZoneText = function() return "Orgrimmar" end
+core:Fire("AUCTION_HOUSE_SHOW")
+ns.ScanIDs({8846, 13468, 13510}, "Price check")
+print("progress active", ns.ProgressActive(), "total", ns.scanTotal)
+while TICK do TICK() end
+print("progress after", ns.ProgressActive())
+-- full scan chunked: 7000 listings
+C_AuctionHouse.GetNumReplicateItems = function() return 7000 end
+C_AuctionHouse.GetReplicateItemInfo = function(i) return "Gromsblood",nil,10,nil,nil,nil,nil,nil,nil,10*(6000 + i % 50),nil,nil,nil,"Other",nil,nil,8846 end
+C_AuctionHouse.ReplicateItems = function() end
+ns.db.lastFull = 0; ns.FullScan(); print("waiting", ns.ProgressActive(), ns.fullPending)
+core:Fire("REPLICATE_ITEM_LIST_UPDATE")
+local frames_run = 0
+while #DEFER > 0 do local f = table.remove(DEFER, 1); f(); frames_run = frames_run + 1 end
+print("full scan chunks run", frames_run + 1, "active", ns.ProgressActive())
+-- farms list: sort + click + scroll
+ns.ShowPane("farms"); ns.RefreshFarmUI()
+ns.ShowPane("operations"); ns.RefreshOperationsUI()
+ns.ShowPane("tools")
+SlashCmdList.GOLDORACLE("module crafting on"); ns.ShowPane("tools"); ns.RefreshToolsUI()
+ns.ToggleModules(); ns.SetFontSize(16); ns.SetScale(1.1); ns.RefreshModulesUI()
+SlashCmdList.GOLDORACLE("set fontsize 30"); SlashCmdList.GOLDORACLE("set scale 90"); SlashCmdList.GOLDORACLE("set theme arcane"); SlashCmdList.GOLDORACLE("set theme nope")
+print("font", ns.db.opts.fontSize, "scale", ns.db.opts.scale, "theme", ns.db.opts.theme, "rowH", ns.RowH())
+-- RowList unit test
+local parent = CreateFrame("Frame")
+local selectedKey, sorted
+local L = ns.RowList(parent, 0, 0, 500, { rows = 3, icon = true, cols = { {key="a", label="A", w=100, sort=true} },
+  onSelect = function(it) selectedKey = it.key end, onSort = function(k) sorted = k end, menu = function() return {} end })
+local items = {}
+for i = 1, 10 do items[i] = { key = "k"..i, cols = { a = "row "..i } } end
+L:SetItems(items)
+print("visible first", L.rows[1].item.key, "offset", L.offset)
+L.offset = 7; L:Refresh(); print("after scroll first", L.rows[1].item.key)
+L.offset = 99; L:SetItems(items); print("clamped offset", L.offset)
+L.selected = "k9"; print("selected", L:GetSelected().key)
+L:SetItems({}, "Nothing here"); print("empty ok", rawget(L.rows[1], "item") == nil)
+print("\nHISTORY")
+ns.db.historyLoaded = nil; for k in pairs(ns.db.newsSeen) do if k:find("^hist:") then ns.db.newsSeen[k] = nil end end; ns.db.signals = {}
+NOW = os.time()
+ns.LoadHistory()
+local seen = {}
+for _, s in ipairs(ns.db.signals) do
+  if s.src and s.src:find("hotfix") and not seen[s.name .. s.kind] then
+    seen[s.name .. s.kind] = true
+    print(string.format("  %-28s %s %.2f %-6s %s [%s]", s.name, s.dir > 0 and "UP  " or "DOWN", s.mag, s.kind, s.reason, s.src))
+  end
+end
+ns.LoadHistory()  -- second time must add nothing
+SlashCmdList.GOLDORACLE("history Gromsblood")
+SlashCmdList.GOLDORACLE("horizon 30")
+print("horizons", table.concat(ns.Horizons, ","))
+local p = ns.Predict(8846, 7); print((ns.FormatForecast(p, true):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r","")))

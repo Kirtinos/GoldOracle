@@ -451,3 +451,8 @@ buys or cancels, scans on its own, or works around Blizzard's search limits.
 - Item IDs are the vanilla ones. Items new to Forever are learned from your scans.
 - Tested against a simulated WoW API, not the live client. If something errors in game,
   turn on `/console scriptErrors 1` and send me the message.
+
+## For developers: tests
+`tests/run_tests.sh` builds a tiny Lua 5.4 host, runs the whole addon against a
+simulated WoW API (`tests/addon_test.lua`), and tests the companion's forecasting model
+and export (`tests/companion/model_test.py`). It needs gcc, liblua5.4 and Python 3.
