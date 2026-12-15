@@ -29,7 +29,9 @@ from datetime import datetime
 DEFAULT_DIR = r"C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\GoldOracle"
 FORUM = {"us": "https://us.forums.blizzard.com/en/wow", "eu": "https://eu.forums.blizzard.com/en/wow"}
 TITLE_MUST = ["forever"]
-TITLE_ANY = ["hotfix", "patch notes", "maintenance", "update", "economy", "auction", "change"]
+TITLE_ANY = ["hotfix", "patch notes", "maintenance", "update", "economy", "auction", "change",
+             "raid", "phase", "roadmap", "coming", "announc", "schedule", "open", "launch", "event",
+             "profession", "darkmoon", "season", "content"]
 KEEP_POSTS = 40
 UA = "GoldOracle-news/0.1 (personal WoW addon helper)"
 

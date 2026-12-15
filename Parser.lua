@@ -149,6 +149,8 @@ local function splitSentences(text)
   return out
 end
 
+ns.SplitSentences = splitSentences
+
 -- text: notes; src: title; t: epoch seconds the notes were posted.
 function ns.ParseNotes(text, src, t)
   local signals, unchanged = {}, {}

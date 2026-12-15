@@ -452,6 +452,33 @@ buys or cancels, scans on its own, or works around Blizzard's search limits.
 - Tested against a simulated WoW API, not the live client. If something errors in game,
   turn on `/console scriptErrors 1` and send me the message.
 
+## Announcements and blue posts (v0.13)
+
+Besides hotfixes, GoldOracle reads Blizzard's announcements and other blue posts:
+
+- **Dates go on the event calendar.** "Blackwing Lair opens on January 13" adds a raid
+  event, and the forecast raises demand for raid consumables in the week before it.
+  Maintenance and restart dates are ignored. These events say "from a blue post" in the
+  calendar; remove a wrong one with `/go event remove <number>`.
+- **Named things link to items.** A raid named in a post links to raid consumables,
+  a zone to what is farmed there (from the Farms data), a profession to its materials,
+  Argent Dawn to its turn-ins. "Herb nodes in Felwood respawn faster" lowers the forecast
+  for Felwood's herbs; "new alchemy recipes" raises herbs.
+- **They count less than hotfixes** and have their own line in forecast grading
+  ("Announcements and blue posts"), so their weight is learned from how prices really move.
+  If a hotfix line names the item directly, the hotfix wins.
+- Each such reason has a [source] link to the post, like hotfixes.
+
+The companion now also fetches Forever posts about raids, phases, roadmaps, events and
+professions, not only hotfixes.
+
+## Crafting cost floor (v0.12.8)
+
+Forecasts for crafted items don't go below 85% of what the materials cost (plus the 5%
+auction cut): crafters stop making items that sell for less. Your own recipes from
+profession windows are used first; flasks, main potions, Arcanite and Mooncloth are built in
+with Forever's current amounts.
+
 ## Keeping up with Blizzard (v0.12)
 - **`/go check`:** tests every game function GoldOracle uses and reports which
   feature is affected if one is missing. It also compares your game client's

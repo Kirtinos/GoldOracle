@@ -19,6 +19,7 @@ ns.KindLabels = {
   pass = "Reagent knock-on effects", demand = "Product demand knock-on", trend = "Price momentum",
   raid = "Raid-week cycle", supply = "Stock vs sales", stat = "Statistical model",
   lead = "Other markets moving first", event = "Events and raid resets",
+  announce = "Announcements and blue posts",
 }
 
 -- Price nearest to time t (within `tol` seconds), from your scans and the market file.

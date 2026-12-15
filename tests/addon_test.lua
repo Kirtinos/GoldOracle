@@ -113,8 +113,14 @@ Thorium Ore no longer drops from Scarlet Monastery chests.
 ]] } } }
 
 local ADDON, ns = "GoldOracle", {}
-for _, f in ipairs({"Items","Style","Modules","NewsData_skip","Parser","History","Predict","Market","Events","Grading","FarmsData","Farms","Prices","Shocks","UI","Session","FarmUI","Ledger","Operations","OperationsUI","Planner","PlannerUI","Crafting","Alerts","Disenchant","ToolsUI","Health","Core"}) do
-  if f ~= "NewsData_skip" then
+-- load files in the TOC's order (NewsData and MarketData come from the fixtures instead)
+local tocFiles = {}
+for line in io.lines(ADDON_DIR .. "GoldOracle_Forever.toc") do
+  local f = line:match("^([%w_]+)%.lua%s*$")
+  if f then tocFiles[#tocFiles + 1] = f end
+end
+for _, f in ipairs(tocFiles) do
+  if f ~= "NewsData" and f ~= "MarketData" then
     local chunk = assert(loadfile(ADDON_DIR .. f .. ".lua"))
     chunk(ADDON, ns)
   end
@@ -502,4 +508,41 @@ do
   assert(ns.CraftFloor(13510) == math.floor(10 * 5000 / 0.95 + 0.5), "own recipe not used")
   ns.CharData().crafts[999001] = nil
   print("craft floor check: ok (" .. found .. ")")
+end
+-- announcements: dates to the calendar, named raids/zones/professions linked to items
+do
+  local before = #ns.db.events
+  local post = "Blackwing Lair opens on January 13 for all WoW: Forever realms. " ..
+    "Phase 2 begins February 3. " ..
+    "Herb nodes in Felwood will respawn faster. " ..
+    "New alchemy recipes are on the way. " ..
+    "Scheduled maintenance on December 18 will restart all realms."
+  local sigs, evs = ns.ParseAnnouncement(post, "Forever roadmap", NOW)
+  local names = {}
+  for _, e in ipairs(evs) do names[#names + 1] = e.name .. "@" .. date("%m-%d", e.t) .. ":" .. e.kind end
+  print("announce events", table.concat(names, " | "))
+  assert(#evs == 2, "expected 2 events, got " .. #evs)
+  assert(evs[1].name == "Blackwing Lair" and evs[1].kind == "raid" and date("%m-%d", evs[1].t) == "01-13", "BWL event")
+  assert(date("%m-%d", evs[2].t) == "02-03" and evs[2].t > NOW, "phase 2 date must be next February")
+  local felwood, alchemy, flask
+  for _, s in ipairs(sigs) do
+    assert(s.kind == "announce")
+    if s.id == 8846 and s.dir == -1 then felwood = s.reason end       -- Gromsblood grows in Felwood
+    if s.id == 13463 and s.dir == 1 and s.reason:find("Alchemy") then alchemy = s.reason end
+    if s.id == 13510 and s.dir == 1 then flask = s.reason end
+  end
+  assert(felwood and felwood:find("Felwood"), "Felwood link missing")
+  assert(alchemy, "alchemy -> herbs link missing")
+  assert(flask and flask:find("Blackwing Lair"), "raid -> flask link missing")
+  -- through the normal news path: saved once, with the post link
+  GoldOracle_ExternalNews = { generated = 2, posts = { { id = "eu-9-1", title = "Forever roadmap", date = NOW,
+    url = "https://eu.forums.blizzard.com/en/wow/t/9/1", text = post } } }
+  ns.ProcessExternalNews(); ns.ProcessExternalNews()
+  assert(#ns.db.events == before + 2, "events duplicated or missing: " .. (#ns.db.events - before))
+  local p = ns.Predict(13510, 7)
+  local hasAnn
+  for _, r in ipairs(p.reasons) do if r.kind == "announce" and r.url then hasAnn = r.text end end
+  assert(hasAnn, "flask forecast has no linked announcement reason")
+  assert(ns.KindLabels.announce, "grading label")
+  print("announcement check: ok (" .. hasAnn .. ")")
 end

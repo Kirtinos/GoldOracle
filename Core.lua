@@ -9,7 +9,7 @@ local DEFAULTS = {
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.12.8"
+ns.VERSION = "0.13.0"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -75,6 +75,16 @@ function ns.IngestText(text, title, t, key, url)
   key = key or ("text:" .. hash(text))
   if ns.db.newsSeen[key] then return 0 end
   local sigs = ns.ParseNotes(text, title, t or ns.Now())
+  -- announcements and blue posts: dates go on the calendar, named raids, zones and
+  -- professions become weaker "announce" signals for the items they affect
+  if ns.ParseAnnouncement then
+    local ann, events = ns.ParseAnnouncement(text, title, t or ns.Now())
+    local direct = {}
+    for _, s in ipairs(sigs) do direct[s.id or s.name] = true end
+    for _, s in ipairs(ann) do if not direct[s.id] then sigs[#sigs + 1] = s end end   -- a hotfix line about the item wins
+    local n = ns.SaveAnnouncedEvents(events, url)
+    if n > 0 then ns.Print(string.format("%d date(s) from \"%s\" added to the event calendar. /go event", n, title or "notes")) end
+  end
   for _, s in ipairs(sigs) do s.url = url; table.insert(ns.db.signals, s) end
   ns.db.newsSeen[key] = true
   ns.db.newsSeen["text:" .. hash(text)] = true

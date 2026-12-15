@@ -117,8 +117,8 @@ function ns.RefreshEventsUI()
   if not dlg or not dlg:IsShown() then return end
   local lines = {}
   for i, ev in ipairs(ns.db.events) do
-    lines[#lines + 1] = string.format("%d. %s  |cffffffff%s|r  |cff9aa0ac%s|r", i, date("%a %d %b %H:%M", ev.t), ev.name,
-      (ns.EventKinds[ev.kind] or {}).label or ev.kind)
+    lines[#lines + 1] = string.format("%d. %s  |cffffffff%s|r  |cff9aa0ac%s%s|r", i, date("%a %d %b %H:%M", ev.t), ev.name,
+      (ns.EventKinds[ev.kind] or {}).label or ev.kind, ev.auto and ", from a blue post (/go event remove " .. i .. " if wrong)" or "")
   end
   if #lines == 0 then lines[1] = "|cff9aa0acNo events of your own yet.|r" end
   for _, r in ipairs(ns.Roadmap or {}) do
