@@ -1,0 +1,8 @@
+<Bindings>
+  <Binding name="GOLDORACLE_ACTION" header="GOLDORACLE" category="ADDONS">
+    GoldOracle_KeyAction()
+  </Binding>
+  <Binding name="GOLDORACLE_SNIPE" category="ADDONS">
+    GoldOracle_KeySnipe()
+  </Binding>
+</Bindings>

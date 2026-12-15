@@ -1,0 +1,506 @@
+#!/usr/bin/env python3
+"""
+GoldOracle market fetcher.
+
+Downloads WoW: Forever auction data from Blizzard's Game Data API (your faction's
+auction house and the neutral Blackwater house) once an hour, keeps its own history
+in %LOCALAPPDATA%/GoldOracle/market.sqlite, estimates how fast each item sells, and writes
+MarketData.lua into the addon. The addon loads it at login or /reload.
+
+Sales are estimated by comparing hourly snapshots: a listing that disappears while
+it still had hours left was most likely bought. Cancelled listings look the same,
+so heavily undercut items read a little high.
+
+Needs Python 3.8+ (standard library only) and a free Battle.net API client.
+See the README for setup. Run once with --discover to check the connection.
+
+The Forever endpoints are not officially documented. They follow what the
+community has mapped (namespace dynamic-forever-{region}, /data/wow/ruleset/...).
+If Blizzard changes them, adjust the [advanced] section of config.ini.
+"""
+import argparse
+import base64
+import configparser
+import glob
+import json
+import os
+import re
+import sqlite3
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import model as fmodel  # noqa: E402  (forecasting model, same folder)
+import common           # noqa: E402  (paths outside the addon folder)
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+# All history lives outside the AddOns folder, so addon updates never touch it.
+DATA_DIR = common.DATA_DIR
+UA = "GoldOracle-market/0.3 (personal WoW addon helper)"
+LONG_LEFT = ("LONG", "VERY_LONG")      # listings that can't have expired within an hour
+KEEP_DAYS = 30                          # the model needs a few weeks of history
+TOP_EXTRA = 200                         # also export the 200 biggest sellers by gold
+
+
+# ---------------------------------------------------------------- config / http
+
+def load_config(path):
+    cp = configparser.ConfigParser()
+    if not cp.read(path, encoding="utf-8"):
+        sys.exit(f"Config not found: {path}")
+    g = lambda s, k, d="": cp.get(s, k, fallback=d).strip()
+    cfg = {
+        "client_id": g("battlenet", "client_id"),
+        "client_secret": g("battlenet", "client_secret"),
+        "region": g("game", "region", "eu").lower(),
+        "faction": g("game", "faction", "Horde"),
+        "addon_dir": g("game", "addon_dir"),
+        "wtf_dir": g("game", "wtf_dir"),
+        "ruleset_id": g("advanced", "ruleset_id"),
+        "faction_house_id": g("advanced", "faction_house_id"),
+        "neutral_house_id": g("advanced", "neutral_house_id"),
+        "namespace": g("advanced", "namespace", "dynamic-forever-{region}"),
+        "locale": g("advanced", "locale", "en_GB"),
+        "auctions_path": g("advanced", "auctions_path", "/data/wow/ruleset/{ruleset}/auctions/{house}"),
+        "commodities_path": g("advanced", "commodities_path", "/data/wow/ruleset/{ruleset}/auctions/{house}/commodities"),
+        "houses_path": g("advanced", "houses_path", "/data/wow/ruleset/{ruleset}/auctions/index"),
+        # Other markets watched for early moves: region:ruleset:faction, comma separated ("" = none)
+        "lead_markets": g("advanced", "lead_markets", "us:pvp:horde"),
+        "model": g("advanced", "model", "on").lower() != "off",
+    }
+    cfg["namespace"] = cfg["namespace"].format(region=cfg["region"])
+    if not cfg["client_id"] or not cfg["client_secret"]:
+        sys.exit("client_id and client_secret are empty in config.ini. See the README for how to get them.")
+    return cfg
+
+
+class Api:
+    def __init__(self, cfg, region=None, token_from=None):
+        self.cfg = dict(cfg)
+        if region:
+            self.cfg["region"] = region
+            self.cfg["namespace"] = f"dynamic-forever-{region}"
+            self.cfg["locale"] = "en_US" if region == "us" else cfg["locale"]
+        self.base = f"https://{self.cfg['region']}.api.blizzard.com"
+        self.token = token_from.token if token_from else None
+
+    def _token(self):
+        auth = base64.b64encode(f"{self.cfg['client_id']}:{self.cfg['client_secret']}".encode()).decode()
+        req = urllib.request.Request(
+            "https://oauth.battle.net/token", data=b"grant_type=client_credentials",
+            headers={"Authorization": f"Basic {auth}", "User-Agent": UA,
+                     "Content-Type": "application/x-www-form-urlencoded"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            self.token = json.loads(r.read().decode())["access_token"]
+
+    def get(self, path, allow_404=False):
+        if not self.token:
+            self._token()
+        params = urllib.parse.urlencode({"namespace": self.cfg["namespace"], "locale": self.cfg["locale"]})
+        url = f"{self.base}{path}?{params}"
+        for attempt in range(3):
+            req = urllib.request.Request(url, headers={"Authorization": f"Bearer {self.token}", "User-Agent": UA})
+            try:
+                with urllib.request.urlopen(req, timeout=180) as r:
+                    return json.loads(r.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                if e.code == 404 and allow_404:
+                    return None
+                if e.code == 401 and attempt == 0:
+                    self._token(); continue
+                if e.code == 429:
+                    time.sleep(5 * (attempt + 1)); continue
+                raise RuntimeError(f"HTTP {e.code} for {path}") from e
+        raise RuntimeError(f"Gave up on {path}")
+
+
+# ---------------------------------------------------------------- discovery
+
+def find_list(obj, *keys):
+    for k in keys:
+        if isinstance(obj, dict) and isinstance(obj.get(k), list):
+            return obj[k]
+    return obj if isinstance(obj, list) else []
+
+
+def name_of(x):
+    n = x.get("name")
+    if isinstance(n, dict):  # localized names come back as {en_GB: ...} without a locale
+        n = n.get("en_GB") or n.get("en_US") or next(iter(n.values()), "")
+    return n or ""
+
+
+def discover(api, cfg, verbose=False):
+    rs = cfg["ruleset_id"]
+    if not rs:
+        idx = api.get("/data/wow/ruleset/index")
+        rulesets = find_list(idx, "rulesets", "results")
+        if verbose:
+            print("Rulesets:", [(r.get("id"), name_of(r)) for r in rulesets])
+        pvp = [r for r in rulesets if "pvp" in name_of(r).lower() and "role" not in name_of(r).lower()]
+        rs = str(pvp[0]["id"]) if pvp else "1"
+    houses = []
+    data = api.get(cfg["houses_path"].format(ruleset=rs), allow_404=True)
+    if data:
+        houses = [(str(h.get("id")), name_of(h)) for h in find_list(data, "auctions", "auction_houses", "houses")]
+    if verbose:
+        print(f"Using ruleset {rs}. Auction houses:")
+        for hid, hname in houses:
+            print(f"  {hid:>6}  {hname}")
+    fac = cfg["faction_house_id"]
+    neu = cfg["neutral_house_id"]
+    faction = cfg["faction"].lower()
+    if not fac:
+        m = [h for h in houses if faction in h[1].lower()]
+        if len(m) == 1:
+            fac = m[0][0]
+        elif len(m) > 1:
+            sys.exit(f"Several {cfg['faction']} houses found: {m}. Put the one you use in "
+                     f"config.ini as faction_house_id (run --discover to see them all).")
+    if not neu:
+        m = [h for h in houses if any(w in h[1].lower() for w in ("blackwater", "neutral", "steamwheedle"))]
+        if len(m) >= 1:
+            neu = m[0][0]
+    if not fac:
+        sys.exit("Could not find your faction's auction house. Run with --discover and set faction_house_id.")
+    return rs, fac, neu, dict(houses)
+
+
+RULESET_WORDS = {"pvp": ("pvp", ("role",)), "normal": ("normal", ()), "rp": ("roleplay", ("pvp",)),
+                 "rppvp": ("roleplay", ())}
+
+
+def find_house(api, ruleset_word, faction):
+    """House id + label for another market, e.g. ('us', 'pvp', 'horde')."""
+    want, avoid = RULESET_WORDS.get(ruleset_word, (ruleset_word, ()))
+    rulesets = find_list(api.get("/data/wow/ruleset/index"), "rulesets", "results")
+    rs = None
+    for r in rulesets:
+        n = name_of(r).lower()
+        if want in n and not any(a in n for a in avoid) and (ruleset_word != "rppvp" or "pvp" in n):
+            rs = str(r["id"]); break
+    if not rs:
+        return None, None, None
+    data = api.get(api.cfg["houses_path"].format(ruleset=rs), allow_404=True)
+    for h in find_list(data or {}, "auctions", "auction_houses", "houses"):
+        if faction.lower() in name_of(h).lower():
+            return rs, str(h.get("id")), name_of(h)
+    return rs, None, None
+
+
+# ---------------------------------------------------------------- snapshots
+
+def normalise(payloads):
+    """Yield (auction_id, item_id, qty, unit_price, time_left) from item and commodity payloads."""
+    for data in payloads:
+        if not data:
+            continue
+        for a in find_list(data, "auctions"):
+            item = a.get("item") or {}
+            iid = item.get("id") if isinstance(item, dict) else item
+            qty = int(a.get("quantity") or 1)
+            unit = a.get("unit_price")
+            if unit is None and a.get("buyout"):
+                unit = a["buyout"] / max(qty, 1)
+            if not iid or not unit or not a.get("id"):
+                continue
+            yield int(a["id"]), int(iid), qty, int(unit), a.get("time_left", "")
+
+
+def open_db():
+    os.makedirs(DATA_DIR, exist_ok=True)
+    db = sqlite3.connect(os.path.join(DATA_DIR, "market.sqlite"))
+    db.executescript("""
+    CREATE TABLE IF NOT EXISTS prev (house TEXT, aid INTEGER, item INTEGER, qty INTEGER, unit INTEGER, tl TEXT,
+                                     PRIMARY KEY (house, aid));
+    CREATE TABLE IF NOT EXISTS snap (ts INTEGER, house TEXT, item INTEGER, minp INTEGER, mkt INTEGER,
+                                     qty INTEGER, n INTEGER);
+    CREATE INDEX IF NOT EXISTS snap_i ON snap(house, item, ts);
+    CREATE TABLE IF NOT EXISTS sold (ts INTEGER, house TEXT, item INTEGER, qty INTEGER, value INTEGER);
+    CREATE INDEX IF NOT EXISTS sold_i ON sold(house, item, ts);
+    CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+    """)
+    return db
+
+
+def market_price(rows):
+    """Average unit price of the cheapest 15% of units (ignores silly high listings)."""
+    rows = sorted(rows, key=lambda r: r[1])
+    total = sum(q for q, _ in rows)
+    want = max(1, int(total * 0.15))
+    got, value = 0, 0
+    for q, p in rows:
+        take = min(q, want - got)
+        got += take; value += take * p
+        if got >= want:
+            break
+    return int(value / max(got, 1))
+
+
+def record_house(db, house, listings, ts, keep_ids):
+    last_ts = db.execute("SELECT v FROM meta WHERE k=?", (f"last_{house}",)).fetchone()
+    gap = ts - int(last_ts[0]) if last_ts else None
+    cur = {}
+    per_item = {}
+    for aid, iid, qty, unit, tl in listings:
+        cur[aid] = (iid, qty, unit, tl)
+        per_item.setdefault(iid, []).append((qty, unit))
+
+    # Sales: listings that vanished with LONG/VERY_LONG time left, or commodity stacks that shrank.
+    sold = {}
+    if gap is not None and gap < 3 * 3600:
+        for aid, iid, qty, unit, tl in db.execute("SELECT aid, item, qty, unit, tl FROM prev WHERE house=?", (house,)):
+            now = cur.get(aid)
+            if now is None:
+                if tl in LONG_LEFT:
+                    s = sold.setdefault(iid, [0, 0]); s[0] += qty; s[1] += qty * unit
+            elif now[1] < qty:
+                d = qty - now[1]
+                s = sold.setdefault(iid, [0, 0]); s[0] += d; s[1] += d * unit
+    db.executemany("INSERT INTO sold VALUES (?,?,?,?,?)",
+                   [(ts, house, i, q, v) for i, (q, v) in sold.items()])
+
+    db.execute("DELETE FROM prev WHERE house=?", (house,))
+    db.executemany("INSERT INTO prev VALUES (?,?,?,?,?,?)",
+                   [(house, aid, v[0], v[1], v[2], v[3]) for aid, v in cur.items()])
+    # Price snapshots only for items you care about or that are selling (keeps the DB small).
+    db.executemany("INSERT INTO snap VALUES (?,?,?,?,?,?,?)", [
+        (ts, house, iid, min(p for _, p in rows), market_price(rows), sum(q for q, _ in rows), len(rows))
+        for iid, rows in per_item.items() if iid in keep_ids or iid in sold])
+    db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"last_{house}", str(ts)))
+    cutoff = ts - KEEP_DAYS * 86400
+    db.execute("DELETE FROM snap WHERE ts < ?", (cutoff,))
+    db.execute("DELETE FROM sold WHERE ts < ?", (cutoff,))
+    db.commit()
+    return len(cur), sum(q for q, _ in sold.values()), gap
+
+
+def record_leads(api, cfg, db, now, keep_ids):
+    """Price summaries (your items only) from other markets that often move first."""
+    out = []
+    for spec in [x.strip() for x in cfg["lead_markets"].split(",") if x.strip()]:
+        try:
+            region, ruleset_word, faction = spec.lower().split(":")
+            lapi = api if region == cfg["region"] else Api(cfg, region=region, token_from=api)
+            rs, house, hname = find_house(lapi, ruleset_word, faction)
+            if not house:
+                print(f"  lead market {spec}: not found"); continue
+            payloads = [lapi.get(p.format(ruleset=rs, house=house), allow_404=True)
+                        for p in (cfg["auctions_path"], cfg["commodities_path"])]
+            per_item = {}
+            for aid, iid, qty, unit, tl in normalise(payloads):
+                if iid in keep_ids:
+                    per_item.setdefault(iid, []).append((qty, unit))
+            key = "lead:" + spec
+            db.executemany("INSERT INTO snap VALUES (?,?,?,?,?,?,?)", [
+                (now, key, iid, min(p for _, p in rows), market_price(rows), sum(q for q, _ in rows), len(rows))
+                for iid, rows in per_item.items()])
+            db.commit()
+            label = f"{region.upper()} {ruleset_word.upper() if ruleset_word == 'pvp' else ruleset_word.title()} {faction.title()}"
+            out.append((key, label))
+            print(f"  lead market {label}: {len(per_item)} of your items")
+        except Exception as e:
+            print(f"  lead market {spec} failed: {e}")
+    return out
+
+
+def model_block(db, house, iid, now, leads):
+    rows = db.execute("SELECT ts, mkt FROM snap WHERE house=? AND item=? AND ts>=? ORDER BY ts",
+                      (house, iid, now - KEEP_DAYS * 86400)).fetchall()
+    m = fmodel.model_item(rows) if rows else None
+    best = None
+    for key, label in leads:
+        lrows = db.execute("SELECT ts, mkt FROM snap WHERE house=? AND item=? AND ts>=?",
+                           (key, iid, now - 2 * 86400)).fetchall()
+        g = fmodel.lead_gap(rows[-60:] if rows else [], lrows, now)
+        if g and (best is None or abs(g[0]) > abs(best[0])):
+            best = (g[0], g[1], label)
+    return m, best
+
+
+def lua_model(m):
+    parts = []
+    for k in ("h1", "h3", "h7", "h30", "s1", "s3", "s7", "s30", "skill", "hit", "bt", "amp"):
+        if k in m:
+            parts.append(f"{k}={m[k]}")
+    for k in ("peak", "trough"):
+        if k in m:
+            parts.append(f"{k}={{{','.join(str(int(t)) for t in m[k])}}}")
+    return "{" + ",".join(parts) + "}"
+
+
+# ---------------------------------------------------------------- export
+
+def interest_ids(cfg):
+    """Items the addon knows about plus your in-game watchlist."""
+    ids = set()
+    addon = cfg["addon_dir"]
+    for fn in ("Items.lua", "Farms.lua"):
+        p = os.path.join(addon, fn)
+        if os.path.exists(p):
+            with open(p, encoding="utf-8") as f:
+                ids.update(int(x) for x in re.findall(r"\[(\d{3,6})\]\s*=", f.read()))
+    wtf = cfg["wtf_dir"] or os.path.normpath(os.path.join(addon, "..", "..", "..", "WTF"))
+    for sv in glob.glob(os.path.join(wtf, "Account", "*", "SavedVariables", "GoldOracle.lua")):
+        with open(sv, encoding="utf-8", errors="replace") as f:
+            m = re.search(r'\["watch"\]\s*=\s*\{([^}]*)\}', f.read())
+        if m:
+            ids.update(int(x) for x in re.findall(r"\[(\d+)\]\s*=\s*true", m.group(1)))
+    return ids
+
+
+def item_block(db, house, iid, now):
+    row = db.execute("SELECT minp, mkt, qty, n, ts FROM snap WHERE house=? AND item=? ORDER BY ts DESC LIMIT 1",
+                     (house, iid)).fetchone()
+    s24 = db.execute("SELECT COALESCE(SUM(qty),0) FROM sold WHERE house=? AND item=? AND ts>=?",
+                     (house, iid, now - 86400)).fetchone()[0]
+    # How long we have been watching this house (sales need at least two snapshots).
+    first = db.execute("SELECT MIN(ts) FROM snap WHERE house=?", (house,)).fetchone()[0]
+    s7tot = db.execute("SELECT COALESCE(SUM(qty),0) FROM sold WHERE house=? AND item=? AND ts>=?",
+                       (house, iid, now - 7 * 86400)).fetchone()[0]
+    days = min(7.0, (now - first) / 86400) if first else 0
+    latest = db.execute("SELECT v FROM meta WHERE k=?", (f"last_{house}",)).fetchone()
+    hist = db.execute("""SELECT (ts/21600)*21600 AS slot, MIN(minp) FROM snap WHERE house=? AND item=? AND ts>=?
+                         GROUP BY slot ORDER BY slot""", (house, iid, now - 14 * 86400)).fetchall()
+    if not row and not s24:
+        return None
+    b = {"s24": int(s24)}
+    # Median of the hourly average sale prices over 7 days: what things actually sell for.
+    sales = sorted(r[0] for r in db.execute(
+        "SELECT value * 1.0 / qty FROM sold WHERE house=? AND item=? AND ts>=? AND qty>0",
+        (house, iid, now - 7 * 86400)))
+    if len(sales) >= 3:
+        mid = len(sales) // 2
+        b["sp"] = int(sales[mid] if len(sales) % 2 else (sales[mid - 1] + sales[mid]) / 2)
+    if days >= 0.25:                      # under 6 hours of data the daily rate is too noisy
+        b["s7"] = round(s7tot / days, 1)
+        b["days"] = round(days, 2)
+    if row:
+        b.update({"min": row[0], "mkt": row[1], "qty": row[2], "n": row[3], "ts": row[4]})
+        if latest and row[4] < int(latest[0]):   # none listed right now: keep the last price
+            b["qty"], b["n"] = 0, 0
+    b["hist"] = [[int(t), int(p)] for t, p in hist]
+    # Hours of the week when it sells most (each given as its latest timestamp, so the
+    # addon can show it in your local time).
+    best = db.execute("""SELECT MAX(ts), SUM(qty) AS q FROM sold WHERE house=? AND item=? AND ts>=?
+                         GROUP BY (ts/3600) % 168 HAVING q > 0 ORDER BY q DESC LIMIT 3""",
+                      (house, iid, now - 14 * 86400)).fetchall()
+    if days >= 3 and best:
+        b["best"] = [int(t) for t, _ in best]
+    return b
+
+
+def lua_block(b):
+    parts = [f"{k}={b[k]}" for k in ("min", "mkt", "qty", "n", "ts", "s24", "s7", "days", "sp") if k in b]
+    hist = ",".join(f"{{{t},{p}}}" for t, p in b.get("hist", []))
+    best = ",".join(str(t) for t in b.get("best", []))
+    extra = ("," + b["_extra"]) if b.get("_extra") else ""
+    return "{" + ",".join(parts) + f",hist={{{hist}}},best={{{best}}}" + extra + "}"
+
+
+def export(db, cfg, fac, neu, names, now, leads=()):
+    ids = interest_ids(cfg)
+    top = db.execute("""SELECT item FROM sold WHERE house=? AND ts>=? GROUP BY item
+                        ORDER BY SUM(value) DESC LIMIT ?""", (fac, now - 86400, TOP_EXTRA)).fetchall()
+    ids.update(i for (i,) in top)
+    lines = ["-- Written by tools/fetch_auctions.py. Do not edit by hand.",
+             "GoldOracle_Market = {",
+             f"  generated = {now}, region = \"{cfg['region'].upper()}\", faction = \"{cfg['faction']}\",",
+             f"  factionHouse = {json.dumps(names.get(fac, fac))}, neutralHouse = {json.dumps(names.get(neu, neu or ''))},",
+             "  items = {"]
+    count = 0
+    skills = []
+    for iid in sorted(ids):
+        f = item_block(db, fac, iid, now)
+        n = item_block(db, neu, iid, now) if neu else None
+        if not f and not n:
+            continue
+        inner = []
+        if f and cfg.get("model", True):
+            m, lead = model_block(db, fac, iid, now, leads)
+            extra = []
+            if m:
+                extra.append("m=" + lua_model(m))
+                if "skill" in m:
+                    skills.append((m["skill"], m["hit"], m["bt"]))
+            if lead:
+                extra.append(f"lead={{gap={lead[0]:.4f},move={lead[1]:.4f},src={json.dumps(lead[2])}}}")
+            if extra:
+                f["_extra"] = ",".join(extra)
+        if f: inner.append("f=" + lua_block(f))
+        if n: inner.append("n=" + lua_block(n))
+        lines.append(f"    [{iid}] = {{{','.join(inner)}}},")
+        count += 1
+    lines.append("  },")
+    if skills:
+        n = sum(x[2] for x in skills)
+        sk = sum(x[0] * x[2] for x in skills) / n
+        hit = sum(x[1] * x[2] for x in skills) / n
+        lines.append(f"  model = {{ skill = {sk:.3f}, hit = {hit:.3f}, tests = {n}, items = {len(skills)} }},")
+    lines.append("}")
+    path = os.path.join(cfg["addon_dir"], "MarketData.lua")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    os.replace(tmp, path)
+    return count
+
+
+# ---------------------------------------------------------------- main
+
+def run_once(api, cfg, verbose):
+    rs, fac, neu, names = discover(api, cfg, verbose)
+    db = open_db()
+    keep_ids = interest_ids(cfg)
+    now = int(time.time())
+    for house, label in ((fac, "faction"), (neu, "neutral")):
+        if not house:
+            continue
+        paths = [cfg["auctions_path"], cfg["commodities_path"]]
+        payloads = [api.get(p.format(ruleset=rs, house=house), allow_404=True) for p in paths]
+        if not any(payloads):
+            print(f"  {label} house {house}: no data (check the paths in config.ini)")
+            continue
+        n, sold, gap = record_house(db, house, list(normalise(payloads)), now, keep_ids)
+        note = "first snapshot, sales start next hour" if gap is None else f"~{sold} units sold since last run"
+        print(f"  {label} house {names.get(house, house)}: {n} listings, {note}")
+    leads = record_leads(api, cfg, db, now, keep_ids)
+    count = export(db, cfg, fac, neu, names, now, leads)
+    try:
+        if common.backup_saved_variables(cfg["addon_dir"], cfg["wtf_dir"]):
+            print(f"  backed up the addon's saved data to {os.path.join(DATA_DIR, 'backups')}")
+    except OSError as e:
+        print(f"  backup skipped: {e}")
+    print(f"[{time.strftime('%H:%M')}] MarketData.lua written with {count} items. In game: /reload or log in.")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Fetch WoW: Forever auction data for GoldOracle.")
+    ap.add_argument("--config", help="config file (default: %%LOCALAPPDATA%%\\GoldOracle\\config.ini)")
+    ap.add_argument("--discover", action="store_true", help="list rulesets and auction houses, then stop")
+    ap.add_argument("--watch", type=int, default=0, help="repeat every N minutes")
+    args = ap.parse_args()
+    cfg = load_config(common.find_config(args.config))
+    if not os.path.isdir(cfg["addon_dir"]):
+        sys.exit(f"addon_dir not found: {cfg['addon_dir']}")
+    api = Api(cfg)
+    if args.discover:
+        discover(api, cfg, verbose=True)
+        return
+    while True:
+        try:
+            run_once(api, cfg, verbose=False)
+        except Exception as e:
+            print(f"Market fetch failed: {e}")
+            if not args.watch:
+                sys.exit(1)
+        if not args.watch:
+            break
+        time.sleep(args.watch * 60)
+
+
+if __name__ == "__main__":
+    main()
