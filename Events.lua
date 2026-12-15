@@ -121,6 +121,9 @@ function ns.RefreshEventsUI()
       (ns.EventKinds[ev.kind] or {}).label or ev.kind)
   end
   if #lines == 0 then lines[1] = "|cff9aa0acNo events of your own yet.|r" end
+  for _, r in ipairs(ns.Roadmap or {}) do
+    lines[#lines + 1] = string.format("   |cff9aa0ac%s (announced, no date):|r %s", r.when, r.what)
+  end
   for _, ev in ipairs(ns.UpcomingEvents()) do
     if ev.weekly and ev.t > ns.Now() then
       lines[#lines + 1] = string.format("   %s  Weekly raid reset |cff9aa0ac(built in)|r", date("%a %d %b %H:%M", ev.t))

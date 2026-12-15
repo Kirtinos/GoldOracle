@@ -69,9 +69,9 @@ local PASS_KINDS = { vendor = true, drop = true, avail = true, farm = true }
 local DEMAND_KINDS = { duration = true }
 
 -- How much of a 7-day rule effect shows up within each horizon.
-local RULE_SCALE = { [1] = 0.35, [3] = 0.7, [7] = 1, [30] = 0.8 }
-local LEAD_SCALE = { [1] = 0.6, [3] = 0.9, [7] = 1, [30] = 1 }
-ns.Horizons = { 1, 3, 7, 30 }
+local RULE_SCALE = { [1] = 0.35, [3] = 0.7, [7] = 1 }
+local LEAD_SCALE = { [1] = 0.6, [3] = 0.9, [7] = 1 }
+ns.Horizons = { 1, 3, 7 }
 local Z70 = 1.04
 
 function ns.ModelFor(id)

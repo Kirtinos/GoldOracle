@@ -323,7 +323,7 @@ def model_block(db, house, iid, now, leads):
 
 def lua_model(m):
     parts = []
-    for k in ("h1", "h3", "h7", "h30", "s1", "s3", "s7", "s30", "skill", "hit", "bt", "amp"):
+    for k in ("h1", "h3", "h7", "s1", "s3", "s7", "skill", "hit", "bt", "amp"):
         if k in m:
             parts.append(f"{k}={m[k]}")
     for k in ("peak", "trough"):

@@ -96,6 +96,25 @@ type `/reload`.
 - Settings, market history and backups are all kept in `%LOCALAPPDATA%\GoldOracle`.
   `open_data_folder.bat` opens it.
 
+## What has changed since launch (v0.11)
+GoldOracle ships with a summary of Blizzard's changes to WoW: Forever from launch
+(Nov 4) to Dec 11. Examples:
+- The 1-copper auction deposit
+- Quest gold from level 48
+- The end of the vendor shuffle
+- Halved dungeon resets
+- Harder-hitting enemies
+- The silent vendor price cut
+- The raid opening
+- The Dec 11 flask, elixir and supply crate changes
+
+On first login these become dated price signals. Older ones count for less as they
+age. Each item's forecast panel shows the changes that touched it.
+- `/go history` lists the timeline and the announced roadmap (Hardcore in winter,
+  the spring and summer updates).
+- `/go history Gromsblood` lists the changes for one item.
+- New hotfixes keep coming in through the companion or `/go paste` as before.
+
 ## Look and feel (v0.10)
 - **Settings** (header button): text size (11-20), window size, colour theme (Gold,
   Arcane, Horde, Frost) and body font (clean Arial or classic Friz). Text size and
@@ -247,7 +266,7 @@ as forecasts are graded.
   local time. When the model knows an item's weekly pattern, the built-in raid-reset
   rule is skipped so it isn't counted twice.
 
-**Time frames:** 1, 3, 7 or 30 days. Use the buttons at the bottom right of the
+**Time frames:** 1, 3 or 7 days. Use the buttons at the bottom right of the
 Forecast tab, or `/go horizon 7`. Each time frame has its own track record in
 `/go accuracy`.
 

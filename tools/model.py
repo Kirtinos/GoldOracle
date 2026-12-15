@@ -11,7 +11,7 @@ import math
 
 STEP = 6 * 3600          # 6-hour buckets
 SEASON = 28              # one week of 6-hour buckets
-HORIZONS = {"h1": 4, "h3": 12, "h7": 28, "h30": 120}
+HORIZONS = {"h1": 4, "h3": 12, "h7": 28}
 PHI = 0.95               # trend damping: trends fade instead of running forever
 GRID_A = (0.1, 0.25, 0.5, 0.8)
 GRID_B = (0.0, 0.05, 0.15)
@@ -121,13 +121,8 @@ def model_item(rows):
     if not p:
         return None
     out = {}
-    season_now = p["state"][2][p["state"][3] % SEASON] if p["state"][2] else 0.0
     for key, h in HORIZONS.items():
-        if key == "h30":
-            # a month out, a single 6-hour slot means little: use the weekly average level
-            change = _forecast(p["state"], h, with_season=False) - (y[-1] - season_now)
-        else:
-            change = _forecast(p["state"], h) - y[-1]        # log change from now
+        change = _forecast(p["state"], h) - y[-1]            # log change from now
         out[key] = round(change, 4)
         out["s" + key[1:]] = round(min(1.5, p["sigma"] * math.sqrt(h)), 4)
     skill, hit, n = backtest(y, p)

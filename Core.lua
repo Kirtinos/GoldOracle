@@ -9,7 +9,7 @@ local DEFAULTS = {
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.10.0"
+ns.VERSION = "0.11.0"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -40,6 +40,7 @@ function ns.InitDB(saved)
   for k, v in pairs(DEFAULTS.ledger) do if db.ledger[k] == nil then db.ledger[k] = {} end end
   if not next(db.watch) then for _, id in ipairs(ns.DefaultWatch) do db.watch[id] = true end end
   -- migrations go here, oldest first, e.g. if (db.schema or 0) < 2 then ... end
+  if db.opts.horizon == 30 then db.opts.horizon = 7 end   -- the 30-day view was removed in 0.11
   db.schema = SCHEMA
   db.created = db.created or time()
   ns.db = db
@@ -112,12 +113,13 @@ local HELP = {
   } },
   { "Forecasts and news", {
     { "explain <item>", "why an item is forecast to rise or fall (and its range)" },
-    { "horizon 1|3|7|30", "forecast window in days (default 7)" },
+    { "horizon 1|3|7", "forecast window in days (default 7)" },
     { "events", "event calendar: raid resets, launches, your own events" },
     { "event add 2026-12-20 raid <name>", "add an event (raid, fire, launch, custom)" },
     { "accuracy", "how often past forecasts were right" },
     { "paste", "paste hotfix notes to analyze" },
     { "news", "recent notes and the price signals they gave" },
+    { "history [item]", "what Blizzard changed since launch (or for one item)" },
   } },
   { "Watchlist", {
     { "add <item>", "track an item (shift-click it or give its ID)" },
@@ -200,8 +202,8 @@ local function slash(msg)
   elseif cmd == "event" then ns.EventCommand(rest)
   elseif cmd == "horizon" and tonumber(rest) then
     local h = tonumber(rest)
-    if h == 1 or h == 3 or h == 7 or h == 30 then ns.db.opts.horizon = h; ns.Print("Forecast horizon: " .. h .. " days"); ns.RefreshUI()
-    else ns.Print("Choose 1, 3, 7 or 30.") end
+    if h == 1 or h == 3 or h == 7 then ns.db.opts.horizon = h; ns.Print("Forecast horizon: " .. h .. " days"); ns.RefreshUI()
+    else ns.Print("Choose 1, 3 or 7.") end
   elseif cmd == "module" then
     local key, state = rest:match("^(%S+)%s*(%S*)$")
     local found = false
@@ -287,6 +289,7 @@ local function slash(msg)
     if #p.reasons == 0 then ns.Print("  No signals for this item yet.") end
     for _, r in ipairs(p.reasons) do ns.Print(string.format("  %+.1f%%  %s", r.v * 100, r.text)) end
   elseif cmd == "news" then ns.ShowNewsLog()
+  elseif cmd == "history" then ns.PrintHistory(rest)
   elseif cmd == "region" and (rest == "us" or rest == "eu") then
     ns.db.opts.region = string.upper(rest); ns.region = ns.db.opts.region; ns.Print("Region set to " .. ns.region)
   elseif cmd == "bartering" then ns.db.opts.bartering = (rest == "on"); ns.Print("Bartering: " .. tostring(ns.db.opts.bartering))
@@ -335,6 +338,7 @@ f:SetScript("OnEvent", function(_, event, ...)
     ns.MinimapButton()
     if not ns.db.opts.bindAsked then ns.db.opts.bindAsked = true; C_Timer.After(6, function() ns.BindKey(false) end) end
     C_Timer.After(5, function()
+      ns.LoadHistory()
       ns.ProcessExternalNews()
       ns.CheckAllVendorPrices()
       ns.GradePredictions()

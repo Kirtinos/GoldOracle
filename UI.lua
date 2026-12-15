@@ -193,6 +193,10 @@ function ns.FormatForecast(p, withReasons)
       local r = p.reasons[i]
       line = line .. string.format("\n%s%+.1f%%|r  %s%s|r", r.v >= 0 and C.good or C.bad, r.v * 100, C.muted, r.text)
     end
+    local hist = ns.HistoryFor and ns.HistoryFor(p.name) or {}
+    for i = 1, math.min(2, #hist) do
+      line = line .. string.format("\n%sHistory %s:|r %s%s|r", C.accent2, hist[i].date, C.muted, hist[i].line)
+    end
   end
   return line
 end
