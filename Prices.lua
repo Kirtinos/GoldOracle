@@ -71,32 +71,56 @@ function ns.OnItemResults(itemKey)
   if not ns.scanning and ns.OperationsEndScan then ns.OperationsEndScan() end
 end
 
--- Full scan results (ReplicateItems). Records every item, cheapest per-unit buyout.
+-- Full scan results (ReplicateItems). Read in chunks over several frames so the game
+-- never freezes, with a progress bar. Records every item, cheapest per-unit buyout.
+local CHUNK = 3000
+local replicating = false
 function ns.OnReplicateList()
+  if replicating then return end
   local n = C_AuctionHouse.GetNumReplicateItems and C_AuctionHouse.GetNumReplicateItems() or 0
   if n == 0 then return end
+  replicating, ns.fullPending = true, nil
   local best, names = {}, {}
   if ns.OperationsBeginScan then ns.OperationsBeginScan("full scan") end
   local me = UnitName and UnitName("player")
-  for i = 0, n - 1 do
-    local name, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(i)
-    if itemID and buyout and buyout > 0 and count and count > 0 then
-      local unit = buyout / count
-      if owner ~= me and ns.OperationsOnListing then ns.OperationsOnListing(itemID, unit, count, name) end
-      if not best[itemID] or unit < best[itemID] then best[itemID] = unit; names[itemID] = name end
+  if ns.ProgressTotal then
+    if not ns.ProgressActive() then ns.ProgressStart("Reading full scan", n) else ns.ProgressTotal(n, "Reading full scan") end
+  end
+  local i = 0
+  local function finish()
+    local c = 0
+    for id, p in pairs(best) do
+      if ns.db.watch[id] or ns.Items[id] or ns.FallbackPrice[id] or ns.db.opts.recordAll then ns.RecordPrice(id, p, names[id]) end
+      if names[id] and not ns.Items[id] then ns.db.names[id] = names[id] end
+      c = c + 1
     end
+    replicating = false
+    ns.Print(string.format("Full scan read %d listings of %d items.", n, c))
+    if ns.OperationsEndScan then ns.OperationsEndScan() end
+    if ns.ProgressDone then ns.ProgressDone(string.format("Full scan done: %d items, %d deal(s)", c, #(ns.deals or {}))) end
+    if ns.RefreshFarmUI then ns.RefreshFarmUI() end
+    if ns.RefreshUI then ns.RefreshUI() end
+    ns.BuildNameIndex()
   end
-  local c = 0
-  for id, p in pairs(best) do
-    if ns.db.watch[id] or ns.Items[id] or ns.FallbackPrice[id] or ns.db.opts.recordAll then ns.RecordPrice(id, p, names[id]) end
-    if names[id] and not ns.Items[id] then ns.db.names[id] = names[id] end
-    c = c + 1
+  local function step()
+    if not replicating then return end
+    local last = math.min(n - 1, i + CHUNK - 1)
+    for k = i, last do
+      local name, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(k)
+      if itemID and buyout and buyout > 0 and count and count > 0 then
+        local unit = buyout / count
+        if owner ~= me and ns.OperationsOnListing then ns.OperationsOnListing(itemID, unit, count, name) end
+        if not best[itemID] or unit < best[itemID] then best[itemID] = unit; names[itemID] = name end
+      end
+    end
+    i = last + 1
+    if ns.ProgressUpdate then ns.ProgressUpdate(i) end
+    if i >= n then finish() else C_Timer.After(0, step) end
   end
-  ns.Print(string.format("Full scan read %d items.", c))
-  if ns.OperationsEndScan then ns.OperationsEndScan() end
-  if ns.RefreshFarmUI then ns.RefreshFarmUI() end
-  ns.BuildNameIndex()
+  step()
 end
+
+function ns.CancelReplicate() replicating = false; ns.fullPending = nil end
 
 -- Watchlist scan: one search per watched item, paced by the game's throttle.
 local queue, ticker = {}, nil
@@ -106,14 +130,18 @@ local function sendNext()
     if ticker then ticker:Cancel(); ticker = nil end
     ns.scanning = false
     if ns.OperationsEndScan then ns.OperationsEndScan() end
-    ns.Print((ns.scanLabel or "Price check") .. " finished. Rankings and deals now use these prices.")
+    local label = ns.scanLabel or "Price check"
+    ns.Print(label .. " finished. Rankings and deals now use these prices.")
+    if ns.ProgressDone then
+      ns.ProgressDone(string.format("%s done: %d item(s), %d deal(s)", label, ns.scanTotal or 0, #(ns.deals or {})))
+    end
     if ns.GradePredictions then ns.GradePredictions(); ns.LogPredictions() end
     if ns.RefreshUI then ns.RefreshUI() end
     if ns.RefreshFarmUI then ns.RefreshFarmUI() end
     if ns.RefreshPlanner then ns.RefreshPlanner() end
     return
   end
-  if not ns.ahOpen then queue = {}; return end
+  if not ns.ahOpen then queue = {}; if ns.ProgressDone then ns.ProgressDone("Stopped: auction house closed") end; return end
   if C_AuctionHouse.IsThrottledMessageSystemReady and not C_AuctionHouse.IsThrottledMessageSystemReady() then return end
   local id = table.remove(queue, 1)
   if ns.scanLabel == "Snipe pass" then
@@ -125,6 +153,11 @@ local function sendNext()
   local sorts = { { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }
   local ok, err = pcall(C_AuctionHouse.SendSearchQuery, key, sorts, true)
   if not ok then ns.Print("Search refused for item " .. id .. ": " .. tostring(err)) end
+  if ns.ProgressUpdate then
+    local done = (ns.scanTotal or 0) - #queue
+    ns.ProgressUpdate(done, (ns.deals and #ns.deals > 0) and (#ns.deals .. " deal(s)") or nil,
+      (ns.scanLabel or "Scanning") .. ": " .. (ns.ItemName(id) or ("item " .. id)))
+  end
 end
 
 -- One pass over a list of items. Started by you; it stops when the list is done
@@ -135,8 +168,13 @@ function ns.ScanIDs(ids, label)
   if ids[1] then for _, id in ipairs(ids) do queue[#queue + 1] = id end      -- ordered list
   else for id in pairs(ids) do queue[#queue + 1] = id end end                -- set
   ns.scanning = true
+  ns.scanTotal = #queue
   if ns.OperationsBeginScan then ns.OperationsBeginScan(label) end
-  ns.Print(string.format("%s: checking %d items (about %d s)...", label, #queue, math.ceil(#queue * 0.7)))
+  if ns.ProgressStart then
+    ns.ProgressStart(label, #queue, function() ns.StopScan(true) end)
+  else
+    ns.Print(string.format("%s: checking %d items (about %d s)...", label, #queue, math.ceil(#queue * 0.7)))
+  end
   if not ticker then ticker = C_Timer.NewTicker(0.7, sendNext) end   -- under 100 searches/minute
 end
 
@@ -190,7 +228,23 @@ function ns.FullScan()
   if not C_AuctionHouse.ReplicateItems then ns.Print("Full scan is not available on this client. Use /go scan."); return end
   ns.db.lastFull = ns.Now()
   C_AuctionHouse.ReplicateItems()
-  ns.Print("Full scan requested. This can take a minute; results arrive on their own.")
+  ns.fullPending = true
+  if ns.ProgressStart then
+    ns.ProgressStart("Full scan: waiting for the auction house...", 0, function() ns.CancelReplicate() end)
+    C_Timer.After(90, function()
+      if ns.fullPending then
+        ns.fullPending = nil
+        ns.ProgressDone("Full scan: no answer. Forever may limit it; try a Snipe pass.")
+      end
+    end)
+  end
 end
 
-function ns.StopScan() queue = {}; ns.scanning = false; if ticker then ticker:Cancel(); ticker = nil end end
+-- byUser: you pressed stop. The work done so far is still used.
+function ns.StopScan(byUser)
+  local was = ns.scanning
+  queue = {}; ns.scanning = false
+  if ticker then ticker:Cancel(); ticker = nil end
+  if was and ns.OperationsEndScan then ns.OperationsEndScan() end
+  if was and ns.ProgressDone and not byUser then ns.ProgressDone("Stopped: auction house closed") end
+end

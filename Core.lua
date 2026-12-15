@@ -9,11 +9,11 @@ local DEFAULTS = {
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.9.1"
+ns.VERSION = "0.10.0"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
-function ns.Print(msg) print("|cffffd100GoldOracle|r: " .. tostring(msg)) end
+function ns.Print(msg) print("|cffffc84dGoldOracle|r: " .. tostring(msg)) end
 function ns.Alert(msg)
   ns.Print(msg)
   if RaidNotice_AddMessage and RaidWarningFrame then
@@ -145,6 +145,9 @@ local HELP = {
     { "set arb 25", "Blackwater price gap to show, in %" },
     { "set pricing match|undercut", "match the lowest price or undercut by 1c" },
     { "set share 20", "also cap one purchase at this % of your gold (0 = off)" },
+    { "set fontsize 15", "text size, 11 to 20 (also in Settings)" },
+    { "set scale 110", "window size in % (also in Settings)" },
+    { "set theme gold|arcane|horde|frost", "colour theme (after /reload)" },
     { "set smart|learn|sound|typo on|off", "sniper extras (or Sniper settings in Operations)" },
     { "bindkey", "bind Page Up to Buy top deal (each press is one step)" },
     { "region us|eu", "raid reset schedule (auto-detected)" },
@@ -170,11 +173,11 @@ function ns.DataSummary()
 end
 
 function ns.PrintHelp()
-  print("|cffffd100GoldOracle|r commands (type them in chat):")
+  print("|cffffc84dGoldOracle|r commands (type them in chat):")
   for _, group in ipairs(HELP) do
-    print("  |cffffd100" .. group[1] .. "|r")
+    print("  |cffffc84d" .. group[1] .. "|r")
     for _, c in ipairs(group[2]) do
-      print(string.format("    |cff40c0ff/go %s|r |cffaaaaaa- %s|r", c[1], c[2]))
+      print(string.format("    |cff4fc3dc/go %s|r |cffb0b5c0- %s|r", c[1], c[2]))
     end
   end
 end
@@ -230,6 +233,10 @@ local function slash(msg)
     elseif key == "arb" and num then o.arbPct = num / 100
     elseif key == "pricing" and (val == "match" or val == "undercut") then o.undercut = (val == "undercut")
     elseif key == "share" and num then o.goldShare = num / 100
+    elseif key == "fontsize" and num then ns.SetFontSize(num); ns.Print("Text size " .. o.fontSize); return
+    elseif key == "scale" and num then ns.SetScale(num > 3 and num / 100 or num); ns.Print(string.format("Window size %d%%", o.scale * 100)); return
+    elseif key == "theme" and ns.Themes[val] then o.theme = val; ns.Print("Theme saved. Type /reload to apply it."); return
+    elseif key == "font" and (val == "arial" or val == "friz") then o.font = val; ns.ApplyFonts(); return
     elseif key == "smart" then o.smartPass = (val ~= "off")
     elseif key == "learn" then o.learn = (val ~= "off")
     elseif key == "sound" then o.dealSound = (val ~= "off")
@@ -261,7 +268,7 @@ local function slash(msg)
   elseif cmd == "hints" then ns.db.opts.zoneHints = (rest ~= "off"); ns.Print("Zone hints: " .. tostring(ns.db.opts.zoneHints))
   elseif cmd == "scan" then ns.ScanWatchlist()
   elseif cmd == "full" then ns.FullScan()
-  elseif cmd == "stop" then ns.StopScan(); ns.Print("Scan stopped.")
+  elseif cmd == "stop" then ns.StopScan(true); if ns.ProgressDone then ns.ProgressDone("Stopped") end; ns.Print("Scan stopped.")
   elseif cmd == "add" or cmd == "remove" then
     local id = itemFromArg(rest)
     if not id then ns.Print("Shift-click an item into chat after the command, or give its item ID."); return end
@@ -297,6 +304,7 @@ f:SetScript("OnEvent", function(_, event, ...)
     GoldOracleDB = ns.InitDB(GoldOracleDB)
     local regionID = GetCurrentRegion and GetCurrentRegion()
     ns.region = ns.db.opts.region or ((regionID == 3) and "EU" or "US")
+    ns.ApplyStyle()
     ns.BuildNameIndex()
     pruneSignals()
     ns.LoadMarket()

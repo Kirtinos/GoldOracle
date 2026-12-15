@@ -117,13 +117,13 @@ function ns.RefreshEventsUI()
   if not dlg or not dlg:IsShown() then return end
   local lines = {}
   for i, ev in ipairs(ns.db.events) do
-    lines[#lines + 1] = string.format("%d. %s  |cffffffff%s|r  |cff999999%s|r", i, date("%a %d %b %H:%M", ev.t), ev.name,
+    lines[#lines + 1] = string.format("%d. %s  |cffffffff%s|r  |cff9aa0ac%s|r", i, date("%a %d %b %H:%M", ev.t), ev.name,
       (ns.EventKinds[ev.kind] or {}).label or ev.kind)
   end
-  if #lines == 0 then lines[1] = "|cff999999No events of your own yet.|r" end
+  if #lines == 0 then lines[1] = "|cff9aa0acNo events of your own yet.|r" end
   for _, ev in ipairs(ns.UpcomingEvents()) do
     if ev.weekly and ev.t > ns.Now() then
-      lines[#lines + 1] = string.format("   %s  Weekly raid reset |cff999999(built in)|r", date("%a %d %b %H:%M", ev.t))
+      lines[#lines + 1] = string.format("   %s  Weekly raid reset |cff9aa0ac(built in)|r", date("%a %d %b %H:%M", ev.t))
     end
   end
   listText:SetText(table.concat(lines, "\n"))
@@ -139,18 +139,18 @@ function ns.ToggleEvents()
     dlg:SetMovable(true); dlg:EnableMouse(true); dlg:RegisterForDrag("LeftButton")
     dlg:SetScript("OnDragStart", dlg.StartMoving); dlg:SetScript("OnDragStop", dlg.StopMovingOrSizing)
     tinsert(UISpecialFrames, "GoldOracleEvents")
-    local t = dlg:CreateFontString(nil, "OVERLAY", "GameFontNormal"); t:SetPoint("TOPLEFT", 12, -10); t:SetText("Event calendar")
+    local t = dlg:CreateFontString(nil, "OVERLAY", "GoldOracleFont_Title"); t:SetPoint("TOPLEFT", 12, -10); t:SetText("Event calendar")
     local close = ns.Button(dlg, "x", 22, 20); close:SetPoint("TOPRIGHT", -6, -6)
     close:SetScript("OnClick", function() dlg:Hide() end)
-    listText = dlg:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    listText = dlg:CreateFontString(nil, "OVERLAY", "GoldOracleFont_Body")
     listText:SetPoint("TOPLEFT", 14, -34); listText:SetWidth(490); listText:SetJustifyH("LEFT"); listText:SetSpacing(3)
     resetChk = CreateFrame("CheckButton", nil, dlg, "UICheckButtonTemplate")
     resetChk:SetPoint("BOTTOMLEFT", 10, 118)
     resetChk:SetScript("OnClick", function(self) ns.db.opts.raidResetEvent = self:GetChecked() and true or false; ns.RefreshEventsUI() end)
-    local rl = dlg:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); rl:SetPoint("LEFT", resetChk, "RIGHT", 2, 0)
+    local rl = dlg:CreateFontString(nil, "OVERLAY", "GoldOracleFont_Body"); rl:SetPoint("LEFT", resetChk, "RIGHT", 2, 0)
     rl:SetText("Weekly raid resets (consumables pick up before reset)")
     local function box(w, x, y, label)
-      local l = dlg:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); l:SetPoint("BOTTOMLEFT", x, y + 22); l:SetText(label)
+      local l = dlg:CreateFontString(nil, "OVERLAY", "GoldOracleFont_Label"); l:SetPoint("BOTTOMLEFT", x, y + 22); l:SetText(label)
       local e = CreateFrame("EditBox", nil, dlg, "InputBoxTemplate")
       e:SetSize(w, 20); e:SetPoint("BOTTOMLEFT", x + 4, y); e:SetAutoFocus(false)
       e:SetScript("OnEscapePressed", e.ClearFocus); e:SetScript("OnEnterPressed", e.ClearFocus)
@@ -186,7 +186,7 @@ function ns.ToggleEvents()
       ns.AddEvent(name ~= "" and name or ns.EventKinds[chosenKind].label, tm, chosenKind, items)
       nameBox:SetText(""); dateBox:SetText(""); itemsBox:SetText("")
     end)
-    local hint = dlg:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    local hint = dlg:CreateFontString(nil, "OVERLAY", "GoldOracleFont_Muted")
     hint:SetPoint("BOTTOMLEFT", 14, 16); hint:SetText("Remove an event: /go event remove <number>")
     dlg:Hide()
   end

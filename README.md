@@ -96,6 +96,30 @@ type `/reload`.
 - Settings, market history and backups are all kept in `%LOCALAPPDATA%\GoldOracle`.
   `open_data_folder.bat` opens it.
 
+## Look and feel (v0.10)
+- **Settings** (header button): text size (11-20), window size, colour theme (Gold,
+  Arcane, Horde, Frost) and body font (clean Arial or classic Friz). Text size and
+  window size apply at once. Colours and row spacing fully update after `/reload`.
+  Also `/go set fontsize 15`, `/go set scale 110`, `/go set theme frost`.
+- **Lists** (Forecast, Farms, Operations, Tools): item icons, scroll with the mouse
+  wheel, and click a column header to sort.
+  - Hover a row for the item tooltip.
+  - Shift-click a row to link the item in chat.
+  - Right-click a row for options: explain, search on the AH, watch, price alerts,
+    start a farm session, cancel an undercut auction.
+  - Double-click a deal in Operations to find it.
+- **Forecast tab:**
+  - Filters for All, Buy, Sell, Rising, Falling and Watched, plus a search box.
+  - Click an item to see its full reasoning in the panel below.
+  - The four tiles at the top are clickable shortcuts.
+- **Progress bar:** price checks, snipe passes, crafting price checks and full scans
+  show a bar with the item being checked, a count, the time left and deals found so
+  far. The X stops the scan, and whatever was already checked is still used.
+  - The bar sits above the GoldOracle window, or above the auction house if
+    GoldOracle is closed.
+  - Full scans are now read in chunks, so the game no longer freezes while a big
+    auction house is processed.
+
 ## Updating the addon (your history is kept)
 To update, close WoW, delete the old `GoldOracle` folder in AddOns, unzip the new one
 and start WoW. Nothing is lost, because none of your history lives in the addon folder:

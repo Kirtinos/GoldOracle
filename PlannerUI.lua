@@ -13,7 +13,7 @@ local PRESETS = {
 local draft = { kind = "gold", maxRisk = 2 }
 
 local function label(parent, text, x, y)
-  local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  local fs = parent:CreateFontString(nil, "OVERLAY", "GoldOracleFont_Label")
   fs:SetPoint("TOPLEFT", x, y); fs:SetText(text)
   return fs
 end
@@ -124,7 +124,7 @@ local function build()
   local sf = CreateFrame("ScrollFrame", nil, win, "UIPanelScrollFrameTemplate")
   sf:SetPoint("TOPLEFT", 12, Y(-198)); sf:SetPoint("BOTTOMRIGHT", -32, 12)
   local content = CreateFrame("Frame", nil, sf); content:SetSize(ns.WIN_W - 60, 10); sf:SetScrollChild(content)
-  body = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  body = content:CreateFontString(nil, "OVERLAY", "GoldOracleFont_Body")
   body:SetPoint("TOPLEFT"); body:SetWidth(ns.WIN_W - 60); body:SetJustifyH("LEFT"); body:SetSpacing(2)
   win.content = content
 

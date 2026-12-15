@@ -40,42 +40,108 @@ function ns.OnModulesChanged()
   if ns.RefreshModulesUI then ns.RefreshModulesUI() end
 end
 
--- Modules dialog -----------------------------------------------------------------------
-local dlg, checks
+-- Settings dialog: appearance + optional modules --------------------------------------
+local dlg, checks, fsText, scText, themeBtns, fontBtns
 function ns.RefreshModulesUI()
   if not dlg then return end
+  local o = ns.db.opts
   for i, m in ipairs(ns.Modules) do checks[i]:SetChecked(ns.ModuleOn(m.key)) end
+  fsText:SetText(tostring(o.fontSize or 14))
+  scText:SetText(string.format("%d%%", math.floor((o.scale or 1) * 100 + 0.5)))
+  for k, b in pairs(themeBtns) do if k == (o.theme or "gold") then b:LockHighlight() else b:UnlockHighlight() end end
+  for k, b in pairs(fontBtns) do if k == (o.font or "arial") then b:LockHighlight() else b:UnlockHighlight() end end
+end
+
+-- Font size and scale apply at once; theme colours and row heights fully apply after /reload.
+function ns.SetFontSize(n)
+  ns.db.opts.fontSize = math.max(11, math.min(20, n))
+  ns.ApplyFonts()
+  ns.RefreshModulesUI()
+end
+function ns.SetScale(s)
+  ns.db.opts.scale = math.max(0.7, math.min(1.5, s))
+  ns.ApplyScale()
+  ns.RefreshModulesUI()
 end
 
 function ns.ToggleModules()
   if not dlg then
     dlg = CreateFrame("Frame", "GoldOracleModules", UIParent, "BackdropTemplate")
-    dlg:SetSize(460, 60 + #ns.Modules * 44)
+    dlg:SetSize(560, 250 + #ns.Modules * 52)
     dlg:SetPoint("CENTER")
-    ns.Backdrop(dlg, ns.Skin.bg)
+    ns.Backdrop(dlg, ns.Skin.bg, ns.Skin.accent)
     dlg:SetFrameStrata("FULLSCREEN_DIALOG")
     dlg:SetMovable(true); dlg:EnableMouse(true); dlg:RegisterForDrag("LeftButton")
     dlg:SetScript("OnDragStart", dlg.StartMoving); dlg:SetScript("OnDragStop", dlg.StopMovingOrSizing)
     tinsert(UISpecialFrames, "GoldOracleModules")
-    local t = dlg:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    t:SetPoint("TOPLEFT", 12, -10); t:SetText("Optional modules")
-    local sub = dlg:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    sub:SetPoint("TOPLEFT", 12, -26); sub:SetText("Only what you switch on is shown. Changes apply at once.")
-    local close = ns.Button(dlg, "x", 22, 20); close:SetPoint("TOPRIGHT", -6, -6)
+    local close = ns.Button(dlg, "X", 26, 24); close:SetPoint("TOPRIGHT", -8, -8)
     close:SetScript("OnClick", function() dlg:Hide() end)
+
+    -- Appearance
+    ns.Section(dlg, "Appearance", 16, -14)
+    local y = -48
+    local l1 = ns.Text(dlg, "GoldOracleFont_Label"); l1:SetPoint("TOPLEFT", 18, y - 5); l1:SetText("Text size")
+    local minus = ns.Button(dlg, "-", 28, 24); minus:SetPoint("TOPLEFT", 140, y)
+    fsText = ns.Text(dlg, "GoldOracleFont_Header"); fsText:SetPoint("LEFT", minus, "RIGHT", 10, 0)
+    local plus = ns.Button(dlg, "+", 28, 24); plus:SetPoint("LEFT", minus, "RIGHT", 40, 0)
+    minus:SetScript("OnClick", function() ns.SetFontSize((ns.db.opts.fontSize or 14) - 1) end)
+    plus:SetScript("OnClick", function() ns.SetFontSize((ns.db.opts.fontSize or 14) + 1) end)
+    local l2 = ns.Text(dlg, "GoldOracleFont_Label"); l2:SetPoint("TOPLEFT", 300, y - 5); l2:SetText("Window size")
+    local sm = ns.Button(dlg, "-", 28, 24); sm:SetPoint("TOPLEFT", 420, y)
+    scText = ns.Text(dlg, "GoldOracleFont_Header"); scText:SetPoint("LEFT", sm, "RIGHT", 8, 0)
+    local sp = ns.Button(dlg, "+", 28, 24); sp:SetPoint("LEFT", sm, "RIGHT", 54, 0)
+    sm:SetScript("OnClick", function() ns.SetScale((ns.db.opts.scale or 1) - 0.05) end)
+    sp:SetScript("OnClick", function() ns.SetScale((ns.db.opts.scale or 1) + 0.05) end)
+
+    y = y - 36
+    local l3 = ns.Text(dlg, "GoldOracleFont_Label"); l3:SetPoint("TOPLEFT", 18, y - 5); l3:SetText("Colours")
+    themeBtns = {}
+    local x = 140
+    for _, k in ipairs({ "gold", "arcane", "horde", "frost" }) do
+      local t = ns.Themes[k]
+      local b = ns.Button(dlg, t.name, 86, 24, nil, t.name .. " theme", "Applies after /reload.")
+      b:SetPoint("TOPLEFT", x, y)
+      local sw = b:CreateTexture(nil, "ARTWORK"); sw:SetSize(8, 8); sw:SetPoint("LEFT", 6, 0)
+      sw:SetColorTexture(t.accent[1], t.accent[2], t.accent[3])
+      b:SetScript("OnClick", function()
+        ns.db.opts.theme = k; ns.RefreshModulesUI()
+        ns.Print(t.name .. " theme saved. Type /reload to apply it.")
+      end)
+      themeBtns[k] = b
+      x = x + 92
+    end
+    y = y - 36
+    local l4 = ns.Text(dlg, "GoldOracleFont_Label"); l4:SetPoint("TOPLEFT", 18, y - 5); l4:SetText("Body font")
+    fontBtns = {}
+    x = 140
+    for _, k in ipairs({ { "arial", "Clean (Arial)" }, { "friz", "Classic (Friz)" } }) do
+      local b = ns.Button(dlg, k[2], 130, 24)
+      b:SetPoint("TOPLEFT", x, y)
+      b:SetScript("OnClick", function() ns.db.opts.font = k[1]; ns.ApplyFonts(); ns.RefreshModulesUI() end)
+      fontBtns[k[1]] = b
+      x = x + 136
+    end
+    local note = ns.Text(dlg, "GoldOracleFont_Muted"); note:SetPoint("TOPLEFT", 18, y - 34)
+    note:SetText("Text size and window size apply at once. Colours and row spacing fully update after /reload.")
+
+    -- Modules
+    y = y - 64
+    ns.Section(dlg, "Optional modules", 16, y)
+    local sub = ns.Text(dlg, "GoldOracleFont_Muted"); sub:SetPoint("TOPLEFT", 18, y - 24)
+    sub:SetText("Off by default so the window stays clean. Only what you switch on is shown.")
     checks = {}
     for i, m in ipairs(ns.Modules) do
-      local y = -44 - (i - 1) * 44
+      local yy = y - 48 - (i - 1) * 52
       local c = CreateFrame("CheckButton", nil, dlg, "UICheckButtonTemplate")
-      c:SetPoint("TOPLEFT", 10, y)
+      c:SetPoint("TOPLEFT", 12, yy)
       c:SetScript("OnClick", function(self) ns.SetModule(m.key, self:GetChecked()) end)
-      local n = dlg:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-      n:SetPoint("TOPLEFT", 42, y - 4); n:SetText(m.name)
-      local d = dlg:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-      d:SetPoint("TOPLEFT", 42, y - 20); d:SetWidth(400); d:SetJustifyH("LEFT"); d:SetText(m.desc)
+      local n = ns.Text(dlg, "GoldOracleFont_Header"); n:SetPoint("TOPLEFT", 46, yy - 4); n:SetText(m.name)
+      local d = ns.Text(dlg, "GoldOracleFont_Muted"); d:SetPoint("TOPLEFT", 46, yy - 24); d:SetWidth(490)
+      d:SetJustifyH("LEFT"); d:SetText(m.desc)
       checks[i] = c
     end
     dlg:Hide()
   end
+  dlg:SetScale(ns.db.opts.scale or 1)
   if dlg:IsShown() then dlg:Hide() else dlg:Show(); ns.RefreshModulesUI() end
 end

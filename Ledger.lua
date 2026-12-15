@@ -245,18 +245,18 @@ local STRAT = { flipped = "Flipping", crafted = "Crafting", looted = "Farming / 
 function ns.LedgerLines(days)
   local r = ns.LedgerReport(days)
   local out = {}
-  out[#out + 1] = string.format("|cffffd100%s|r", days and ("Last " .. days .. " days") or "All time")
-  out[#out + 1] = string.format("Sales after cut: |cffffffff%s|r   Spent buying: %s   Net: |cff40ff40%s|r   (AH cut paid: %s)",
+  out[#out + 1] = string.format("|cffffc84d%s|r", days and ("Last " .. days .. " days") or "All time")
+  out[#out + 1] = string.format("Sales after cut: |cffffffff%s|r   Spent buying: %s   Net: |cff66e07a%s|r   (AH cut paid: %s)",
     ns.Money(r.income), ns.Money(r.spent), ns.Money(r.profit), ns.Money(r.cut))
   out[#out + 1] = " "
-  out[#out + 1] = "|cffffd100By strategy|r"
+  out[#out + 1] = "|cffffc84dBy strategy|r"
   for k, st in pairs(r.byStrat) do
     local profit = st.net - st.cost
     out[#out + 1] = string.format("  %s: %s from %d sold%s", STRAT[k] or k, ns.Money(profit), st.qty,
       st.cost > 0 and string.format(" (after %s cost)", ns.Money(st.cost)) or "")
   end
   out[#out + 1] = " "
-  out[#out + 1] = "|cffffd100By character|r"
+  out[#out + 1] = "|cffffc84dBy character|r"
   for name, ch in pairs(r.byChar) do
     if ch.net > 0 or ch.spent > 0 then
       out[#out + 1] = string.format("  %s: sold %s, bought %s", name, ns.Money(ch.net), ns.Money(ch.spent))
@@ -266,7 +266,7 @@ function ns.LedgerLines(days)
   for _, it in pairs(r.items) do list[#list + 1] = it end
   table.sort(list, function(a, b) return (a.net - a.cost) > (b.net - b.cost) end)
   out[#out + 1] = " "
-  out[#out + 1] = "|cffffd100Top items|r  (profit, sold, your sell-through)"
+  out[#out + 1] = "|cffffc84dTop items|r  (profit, sold, your sell-through)"
   for i = 1, math.min(12, #list) do
     local it = list[i]
     local left = it.sold + it.expired + it.cancelled
@@ -291,12 +291,12 @@ function ns.ToggleLedger()
     local sf = CreateFrame("ScrollFrame", nil, win, "UIPanelScrollFrameTemplate")
     sf:SetPoint("TOPLEFT", 12, win.top); sf:SetPoint("BOTTOMRIGHT", -32, 40)
     local content = CreateFrame("Frame", nil, sf); content:SetSize(ns.WIN_W - 60, 10); sf:SetScrollChild(content)
-    body = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    body = content:CreateFontString(nil, "OVERLAY", "GoldOracleFont_Body")
     body:SetPoint("TOPLEFT"); body:SetWidth(ns.WIN_W - 60); body:SetJustifyH("LEFT"); body:SetSpacing(3)
     win.content = content
     local x, btns = 12, {}
     for _, opt in ipairs({ { "7 days", 7 }, { "30 days", 30 }, { "All time", false } }) do
-      local b = ns.Button(win, opt[1], 90, 22)
+      local b = ns.Button(win, opt[1], 100, 28, "tab")
       b:SetPoint("BOTTOMLEFT", x, 10)
       b:SetScript("OnClick", function(self)
         range = opt[2] or nil

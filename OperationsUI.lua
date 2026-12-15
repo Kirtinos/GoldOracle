@@ -3,7 +3,6 @@
 -- the click handler (Forever blocks protected calls if the button changes before them).
 local _, ns = ...
 
-local ROWS, ROW_H = 14, 18
 local TABS = { "Snipes", "Arbitrage", "Undercuts", "Resets", "Sell bags" }
 local win, rows, detail, tabBtns, leftBtn, findBtn, actBtn, topBtn, setBtn
 local tab, selected = 1, nil
@@ -167,52 +166,83 @@ local function actionLabel()
   return "Done", false
 end
 
--- Rows ------------------------------------------------------------------------------
-local function buildRows()
-  local list = {}
-  if tab == 1 then
-    for _, d in ipairs(ns.deals) do
-      local tag = (d.typo and "|cffff2020[TYPO]|r ") or (d.kind == "vendor" and "|cffffd100[vendor]|r ")
-        or (d.kind == "disenchant" and "|cffa335ee[DE]|r ") or (d.kind == "blackwater" and "|cff40c0ff[BW]|r ") or ""
-      local speed = d.days and string.format("  ~%.1fd", d.days) or ""
-      list[#list + 1] = { id = d.id, maxUnit = d.maxUnit, want = d.qty, data = d,
-        text = string.format("%s%s  %d x %s%s  |cff40ff40+%s|r  |cffffffff%.0f%%|r%s%s",
-          tag, d.name or nameOf(d.id), d.qty, ns.Money(d.maxUnit),
-          d.relist and (" -> " .. ns.Money(d.relist)) or "", ns.Money(d.profit), (d.roi or 0) * 100, speed,
-          d.crash and "  |cffff9933falling market|r" or "") }
-    end
-  elseif tab == 2 then
-    for _, a in ipairs(ns.Cached("arb", 30, ns.Arbitrage)) do
-      list[#list + 1] = { id = a.id, maxUnit = a.maxUnit, data = a,
-        text = string.format("%s  %s  buy %s, sell %s  |cff40ff40+%.0f%%|r  |cff999999%s listed, %s sold/day|r",
-          nameOf(a.id), a.dir, ns.Money(a.buy), ns.Money(a.sell), a.pct * 100, ns.Short(a.avail or 0), ns.Short(a.perDay)) }
-    end
-  elseif tab == 3 then
-    for _, u in ipairs(ns.Undercuts()) do
-      list[#list + 1] = { id = u.id, aid = u.aid, repost = u.repost, data = u,
-        text = string.format("%s x%d  yours %s, lowest |cffff5050%s|r  repost at %s",
-          nameOf(u.id), u.qty, ns.Money(u.mine), ns.Money(u.low), ns.Money(u.repost)) }
-    end
-  elseif tab == 4 then
-    for _, r in ipairs(ns.Resets()) do
-      list[#list + 1] = { id = r.id, maxUnit = r.maxUnit, data = r,
-        text = string.format("%s  buy %d for %s, relist at %s  |cff40ff40+%s|r in ~%.1f days",
-          nameOf(r.id), r.units, ns.Money(r.cost), ns.Money(r.relist), ns.Money(r.profit), r.days) }
-    end
-  else
-    for _, s in ipairs(ns.BagSellList()) do
-      local a = s.advice
-      local what = a.vendor and "vendor it" or (a.hold and ("hold, or post at " .. ns.Money(a.price)) or ("post at " .. ns.Money(a.price)))
-      list[#list + 1] = { id = s.id, data = s,
-        text = string.format("%s x%d  ~%s  %s%s", nameOf(s.id), s.count, ns.Money(s.total), what,
-          a.duration and ("  |cff999999" .. a.duration .. "|r") or "") }
-    end
-  end
-  return list
+-- Lists ------------------------------------------------------------------------------
+local lists = {}
+local function C() return ns.C end
+local function kindTag(d)
+  local c = ns.C
+  if d.typo then return c.bad .. "TYPO|r" end
+  if d.kind == "vendor" then return c.accent .. "vendor|r" end
+  if d.kind == "disenchant" then return "|cffb57dff" .. "DE|r" end
+  if d.kind == "blackwater" then return c.accent2 .. "BW|r" end
+  return c.muted .. "resale|r"
 end
 
+local function selectItem(it)
+  local d = it.data
+  selected = { id = d.id, maxUnit = d.maxUnit, want = d.qty, aid = d.aid, repost = d.repost, data = d }
+end
+
+local function rowsFor(t)
+  local c, items = ns.C, {}
+  if t == 1 then
+    for _, d in ipairs(ns.deals) do
+      items[#items + 1] = { key = d.id .. ":" .. d.kind, itemID = d.id, data = d, title = d.name, cols = {
+        name = d.name or nameOf(d.id), kind = kindTag(d),
+        buy = string.format("%d x %s", d.qty, ns.Money(d.maxUnit)),
+        resell = d.relist and ns.Money(d.relist) or c.muted .. "-|r",
+        profit = c.good .. "+" .. ns.Money(d.profit) .. "|r",
+        roi = string.format("%s%.0f%%|r", c.text, (d.roi or 0) * 100),
+        days = d.days and string.format("%s~%.1fd|r", c.muted, d.days) or c.muted .. "-|r",
+        note = d.crash and (c.warn .. "falling market|r") or "",
+      } }
+    end
+  elseif t == 2 then
+    for _, a in ipairs(ns.Cached("arb", 30, ns.Arbitrage)) do
+      items[#items + 1] = { key = a.id .. a.dir, itemID = a.id, data = a, title = nameOf(a.id), cols = {
+        name = nameOf(a.id), dir = a.dir, buy = ns.Money(a.buy), sell = ns.Money(a.sell),
+        gap = string.format("%s+%.0f%%|r", c.good, a.pct * 100),
+        listed = c.muted .. ns.Short(a.avail or 0) .. "|r", per = c.muted .. ns.Short(a.perDay) .. "/day|r",
+      } }
+    end
+  elseif t == 3 then
+    for _, u in ipairs(ns.Undercuts()) do
+      u.maxUnit = nil
+      items[#items + 1] = { key = "a" .. u.aid, itemID = u.id, data = u, title = nameOf(u.id), cols = {
+        name = nameOf(u.id), qty = "x" .. u.qty, mine = ns.Money(u.mine), low = c.bad .. ns.Money(u.low) .. "|r",
+        repost = c.good .. ns.Money(u.repost) .. "|r", how = c.muted .. (u.how or "") .. "|r",
+      } }
+    end
+  elseif t == 4 then
+    for _, r in ipairs(ns.Resets()) do
+      items[#items + 1] = { key = "r" .. r.id, itemID = r.id, data = r, title = nameOf(r.id), cols = {
+        name = nameOf(r.id), units = tostring(r.units), cost = ns.Money(r.cost), relist = ns.Money(r.relist),
+        profit = c.good .. "+" .. ns.Money(r.profit) .. "|r", days = string.format("%s~%.1fd|r", c.muted, r.days),
+      } }
+    end
+  else
+    for _, sItem in ipairs(ns.BagSellList()) do
+      local a = sItem.advice
+      local what = a.vendor and (c.accent .. "vendor it|r") or (a.hold and (c.warn .. "hold|r, or " .. ns.Money(a.price)) or ("post at " .. ns.Money(a.price)))
+      items[#items + 1] = { key = "b" .. sItem.id, itemID = sItem.id, data = sItem, title = nameOf(sItem.id), cols = {
+        name = nameOf(sItem.id), count = "x" .. sItem.count, value = ns.Money(sItem.total), what = what,
+        dur = c.muted .. (a.duration or "") .. "|r",
+      } }
+    end
+  end
+  return items
+end
+
+local EMPTY = {
+  "No deals yet. Open the auction house and press Snipe pass (or do a full scan).",
+  "No gaps above your threshold, or no market data yet (run the companion).",
+  "None of your auctions are undercut (or press Check my auctions).",
+  "No reset candidates. Run a Snipe pass first.",
+  "Nothing sellable in your bags.",
+}
+
 local HELP = {
-  "Ranked by return on gold spent and how fast it resells. Profit is after buying the cheap listings and reselling just under the next listing up, minus cut and deposit.",
+  "Ranked by return on gold spent and how fast it resells. Profit is after buying the cheap listings and reselling just under the next listing up, minus cut and deposit. Double-click a deal to find it.",
   "Price gaps between your faction house and Blackwater after the 15%/5% cuts. Mail between your characters takes time; never use Blackwater to move gold to yourself.",
   "Your auctions that someone has undercut. Cancel here, then repost at the suggested price.",
   "Thin markets: buy the cheap listings and relist at the normal price. Needs fresh searches (Snipe pass).",
@@ -220,25 +250,26 @@ local HELP = {
 }
 
 local function showDetail()
-  local lines = { "|cffaaaaaa" .. HELP[tab] .. "|r" }
+  local c = ns.C
+  local lines = { c.muted .. HELP[tab] .. "|r" }
   local d = tab == 1 and selected and selected.data
   if d and d.cost then
     lines[#lines + 1] = " "
-    lines[#lines + 1] = string.format("|cffffd100%s|r  buy %d for %s, profit %s (%.0f%%)", d.name or nameOf(d.id),
-      d.qty, ns.Money(d.cost), ns.Money(d.profit), (d.roi or 0) * 100)
+    lines[#lines + 1] = string.format("%s%s|r  buy %d for %s, profit %s%s|r (%.0f%%)", c.accent, d.name or nameOf(d.id),
+      d.qty, ns.Money(d.cost), c.good, ns.Money(d.profit), (d.roi or 0) * 100)
     lines[#lines + 1] = d.why
     for _, n in ipairs(d.notes or {}) do lines[#lines + 1] = "  - " .. n end
-    if d.crash then lines[#lines + 1] = "|cffff9933  - Several listings are this cheap: the price may be dropping, not a one-off mistake.|r" end
-    if d.typo then lines[#lines + 1] = "|cffff2020  - Priced at a tenth or less of normal: probably a typo. Be quick.|r" end
+    if d.crash then lines[#lines + 1] = c.warn .. "  - Several listings are this cheap: the price may be dropping, not a one-off mistake.|r" end
+    if d.typo then lines[#lines + 1] = c.bad .. "  - Priced at a tenth or less of normal: probably a typo. Be quick.|r" end
     if d.ladder then
       local parts = {}
       for i = 1, math.min(6, #d.ladder) do parts[#parts + 1] = string.format("%s x%d", ns.Money(d.ladder[i].p), d.ladder[i].q) end
-      lines[#lines + 1] = "|cff999999Cheapest listings: " .. table.concat(parts, ", ") .. "|r"
+      lines[#lines + 1] = c.muted .. "Cheapest listings: " .. table.concat(parts, ", ") .. "|r"
     end
   elseif selected then
     local a = ns.PostAdvice(selected.id)
     lines[#lines + 1] = " "
-    lines[#lines + 1] = "|cffffd100" .. nameOf(selected.id) .. "|r"
+    lines[#lines + 1] = c.accent .. nameOf(selected.id) .. "|r"
     local ref, src = ns.RefValue(selected.id)
     if ref then lines[#lines + 1] = "Normal price: " .. ns.Money(ref) .. " (" .. src .. ")" end
     local sell = ns.SellLine(selected.id)
@@ -254,24 +285,12 @@ end
 function ns.RefreshOperationsUI()
   if not win or not win:IsShown() then return end
   for i, b in ipairs(tabBtns) do if i == tab then b:LockHighlight() else b:UnlockHighlight() end end
-  local list = buildRows()
-  for i, r in ipairs(rows) do
-    local item = list[i]
-    if item then
-      r.item = item
-      r.text:SetText((selected and selected.id == item.id and (item.aid == nil or item.aid == selected.aid)) and ("> " .. item.text) or item.text)
-      r:Show()
-    else r:Hide() end
-  end
-  if #list == 0 then
-    rows[1].item = nil
-    rows[1].text:SetText(({ "No deals yet. Open the auction house and press Snipe pass (or do a full scan).",
-      "No gaps above your threshold, or no market data yet (run the companion).",
-      "None of your auctions are undercut (or press Check my auctions).",
-      "No reset candidates. Run a Snipe pass first.", "Nothing sellable in your bags." })[tab])
-    rows[1]:Show()
-  end
+  for i, l in ipairs(lists) do l.frame:SetShown(i == tab) end
+  local L = lists[tab]
+  L:SetItems(rowsFor(tab), EMPTY[tab])
+  if selected and not L:GetSelected() then selected = nil end
   showDetail()
+  tabBtns[1]:SetText(#ns.deals > 0 and string.format("Snipes (%d)", #ns.deals) or "Snipes")
   leftBtn:SetText(({ "Snipe pass", "Snipe pass", "Check my auctions", "Snipe pass", "Refresh" })[tab])
   findBtn:SetShown(tab == 1 or tab == 2 or tab == 4)
   topBtn:SetShown(tab == 1); setBtn:SetShown(tab == 1)
@@ -281,55 +300,110 @@ function ns.RefreshOperationsUI()
   actBtn:SetShown(tab ~= 5)
 end
 
+local function findSelected()
+  if selected and selected.maxUnit then ns.FindForBuy(selected.id, selected.maxUnit, selected.want)
+  else ns.Print("Select a row first.") end
+end
+
+local function menuFor(it)
+  local d = it.data
+  local entries = {}
+  if tab == 1 or tab == 2 or tab == 4 then
+    entries[#entries + 1] = { text = "Find on the auction house", disabled = not ns.ahOpen, func = function() selectItem(it); findSelected() end }
+  end
+  if tab == 1 then
+    entries[#entries + 1] = { text = "Ignore this deal", func = function() ns.DropDeal(d.id); selected = nil; ns.RefreshOperationsUI() end }
+  end
+  if tab == 3 then
+    -- the cancel is the first thing this click does (protected call)
+    entries[#entries + 1] = { text = "Cancel this auction", func = function()
+      C_AuctionHouse.CancelAuction(d.aid)
+      ns.Print("Cancel requested for " .. nameOf(d.id) .. ". Repost at " .. ns.Money(d.repost) .. ".")
+      C_Timer.After(1, ns.QueryOwned)
+    end }
+  end
+  entries[#entries + 1] = { text = "Explain the forecast", func = function() SlashCmdList.GOLDORACLE("explain " .. it.itemID) end }
+  if ns.ModuleOn("alerts") then
+    entries[#entries + 1] = { text = "Price alert at this price", func = function()
+      local p = d.maxUnit or d.low or d.buy or ns.CurrentPrice(it.itemID)
+      if p then ns.AddAlert(it.itemID, "<", math.floor(p) + 1) end
+    end }
+  end
+  return entries, it.title
+end
+
+local COLS = {
+  { { key = "name", label = "Item", w = 210 }, { key = "kind", label = "Type", w = 60 }, { key = "buy", label = "Buy", w = 130, justify = "RIGHT" },
+    { key = "resell", label = "Resell at", w = 90, justify = "RIGHT" }, { key = "profit", label = "Profit", w = 90, justify = "RIGHT" },
+    { key = "roi", label = "Return", w = 60, justify = "RIGHT" }, { key = "days", label = "Sells in", w = 60, justify = "RIGHT" },
+    { key = "note", label = "", w = 100 } },
+  { { key = "name", label = "Item", w = 210 }, { key = "dir", label = "Direction", w = 190 }, { key = "buy", label = "Buy", w = 90, justify = "RIGHT" },
+    { key = "sell", label = "Sell", w = 90, justify = "RIGHT" }, { key = "gap", label = "Gap", w = 60, justify = "RIGHT" },
+    { key = "listed", label = "Listed", w = 60, justify = "RIGHT" }, { key = "per", label = "Sales", w = 80, justify = "RIGHT" } },
+  { { key = "name", label = "Item", w = 230 }, { key = "qty", label = "Qty", w = 50, justify = "RIGHT" }, { key = "mine", label = "Yours", w = 100, justify = "RIGHT" },
+    { key = "low", label = "Lowest", w = 100, justify = "RIGHT" }, { key = "repost", label = "Repost at", w = 100, justify = "RIGHT" },
+    { key = "how", label = "Seen", w = 80 } },
+  { { key = "name", label = "Item", w = 230 }, { key = "units", label = "Units", w = 60, justify = "RIGHT" }, { key = "cost", label = "Cost", w = 100, justify = "RIGHT" },
+    { key = "relist", label = "Relist at", w = 100, justify = "RIGHT" }, { key = "profit", label = "Profit", w = 100, justify = "RIGHT" },
+    { key = "days", label = "Sells in", w = 70, justify = "RIGHT" } },
+  { { key = "name", label = "Item", w = 250 }, { key = "count", label = "Count", w = 60, justify = "RIGHT" }, { key = "value", label = "Worth", w = 110, justify = "RIGHT" },
+    { key = "what", label = "Advice", w = 220 }, { key = "dur", label = "Duration", w = 70 } },
+}
+
 local function build()
   win = ns.Window("GoldOracleOperations", "operations", "snipes, arbitrage, undercuts")
   local top = win.top
 
   tabBtns = {}
   for i, name in ipairs(TABS) do
-    local b = ns.Button(win, name, 110, 22)
-    b:SetPoint("TOPLEFT", 12 + (i - 1) * 114, top)
+    local b = ns.Button(win, name, 120, 28, "tab")
+    b:SetPoint("TOPLEFT", 12 + (i - 1) * 124, top)
     b:SetScript("OnClick", function() tab = i; selected = nil; ns.RefreshOperationsUI() end)
     tabBtns[i] = b
   end
 
-  rows = {}
-  for i = 1, ROWS do
-    local r = CreateFrame("Button", nil, win)
-    r:SetSize(ns.WIN_W - 28, ROW_H); r:SetPoint("TOPLEFT", 14, top - 30 - (i - 1) * ROW_H)
-    if i % 2 == 0 then
-      local stripe = r:CreateTexture(nil, "BACKGROUND"); stripe:SetAllPoints(); stripe:SetColorTexture(1, 1, 1, 0.03)
-    end
-    r:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-    r.text = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    r.text:SetPoint("LEFT", 4, 0); r.text:SetWidth(ns.WIN_W - 36); r.text:SetJustifyH("LEFT"); r.text:SetWordWrap(false)
-    r:SetScript("OnClick", function(self) if self.item then selected = self.item; ns.RefreshOperationsUI() end end)
-    rows[i] = r
+  for i = 1, #TABS do
+    local lastClick, lastKey = 0, nil
+    lists[i] = ns.RowList(win, 12, top - 36, ns.WIN_W - 24, {
+      rows = 11, icon = true, cols = COLS[i],
+      onSelect = function(it)
+        selectItem(it)
+        local now = GetTime()
+        if i ~= 3 and i ~= 5 and lastKey == it.key and now - lastClick < 0.4 then findSelected() end
+        lastClick, lastKey = now, it.key
+        ns.RefreshOperationsUI()
+      end,
+      menu = menuFor,
+    })
+    lists[i].frame:Hide()
   end
 
-  detail = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  detail:SetPoint("TOPLEFT", 14, top - 38 - ROWS * ROW_H); detail:SetPoint("RIGHT", -14, 0)
-  detail:SetJustifyH("LEFT"); detail:SetJustifyV("TOP")
+  local panel = ns.Panel(win)
+  panel:SetPoint("TOPLEFT", 12, top - 36 - lists[1]:Height() - 6); panel:SetPoint("BOTTOMRIGHT", -12, 46)
+  detail = ns.Text(panel)
+  detail:SetPoint("TOPLEFT", 10, -8); detail:SetPoint("BOTTOMRIGHT", -10, 8)
+  detail:SetJustifyH("LEFT"); detail:SetJustifyV("TOP"); detail:SetSpacing(3)
 
-  leftBtn = ns.Button(win, "", 140, 22); leftBtn:SetPoint("BOTTOMLEFT", 12, 10)
+  leftBtn = ns.Button(win, "", 150, 26, nil, "Scan", "Snipe pass: looks for deals. On Undercuts: re-checks your auctions.")
+  leftBtn:SetPoint("BOTTOMLEFT", 12, 12)
   leftBtn:SetScript("OnClick", function()
     if tab == 3 then ns.QueryOwned()
     elseif tab == 5 then ns.RefreshOperationsUI()
     else ns.SnipePass() end
   end)
 
-  findBtn = ns.Button(win, "Find on AH", 120, 22); findBtn:SetPoint("LEFT", leftBtn, "RIGHT", 6, 0)
-  topBtn = ns.Button(win, "Buy top deal", 110, 22); topBtn:SetPoint("LEFT", findBtn, "RIGHT", 6, 0)
+  findBtn = ns.Button(win, "Find on AH", 120, 26, nil, "Find on AH", "Searches the selected item so you can buy it. Double-click a row does the same.")
+  findBtn:SetPoint("LEFT", leftBtn, "RIGHT", 6, 0)
+  topBtn = ns.Button(win, "Buy top deal", 120, 26, nil, "Buy top deal (Page Up)", "Each press is one step: find, buy, confirm.")
+  topBtn:SetPoint("LEFT", findBtn, "RIGHT", 6, 0)
   topBtn:SetScript("OnClick", function() ns.KeyAction() end)
-  setBtn = ns.Button(win, "Sniper settings", 120, 22); setBtn:SetPoint("LEFT", topBtn, "RIGHT", 6, 0)
+  setBtn = ns.Button(win, "Sniper settings", 130, 26)
+  setBtn:SetPoint("LEFT", topBtn, "RIGHT", 6, 0)
   setBtn:SetScript("OnClick", function() ns.ToggleSniperSettings() end)
-  findBtn:SetScript("OnClick", function()
-    if selected and selected.maxUnit then ns.FindForBuy(selected.id, selected.maxUnit, selected.want)
-    else ns.Print("Select a row first.") end
-  end)
+  findBtn:SetScript("OnClick", findSelected)
 
-  actBtn = ns.Button(win, "", 220, 22); actBtn:SetPoint("BOTTOMRIGHT", -12, 10)
-  actBtn:SetBackdropBorderColor(1, 0.82, 0.2, 1)
+  actBtn = ns.Button(win, "", 230, 26, "primary")
+  actBtn:SetPoint("BOTTOMRIGHT", -12, 12)
   actBtn:SetScript("OnClick", onAction)
 end
 
@@ -357,7 +431,7 @@ function ns.ToggleSniperSettings()
     sdlg:SetMovable(true); sdlg:EnableMouse(true); sdlg:RegisterForDrag("LeftButton")
     sdlg:SetScript("OnDragStart", sdlg.StartMoving); sdlg:SetScript("OnDragStop", sdlg.StopMovingOrSizing)
     tinsert(UISpecialFrames, "GoldOracleSniper")
-    local t = sdlg:CreateFontString(nil, "OVERLAY", "GameFontNormal"); t:SetPoint("TOPLEFT", 12, -10); t:SetText("Sniper settings")
+    local t = sdlg:CreateFontString(nil, "OVERLAY", "GoldOracleFont_Title"); t:SetPoint("TOPLEFT", 12, -10); t:SetText("Sniper settings")
     local close = ns.Button(sdlg, "x", 22, 20); close:SetPoint("TOPRIGHT", -6, -6)
     close:SetScript("OnClick", function() sdlg:Hide() end)
     sw = {}
@@ -367,8 +441,8 @@ function ns.ToggleSniperSettings()
       local c = CreateFrame("CheckButton", nil, sdlg, "UICheckButtonTemplate")
       c:SetPoint("TOPLEFT", 10, y)
       c:SetScript("OnClick", function(self) o[field] = self:GetChecked() and true or false end)
-      local n = sdlg:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); n:SetPoint("TOPLEFT", 42, y - 4); n:SetText(label)
-      local d = sdlg:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); d:SetPoint("TOPLEFT", 42, y - 19)
+      local n = sdlg:CreateFontString(nil, "OVERLAY", "GoldOracleFont_Header"); n:SetPoint("TOPLEFT", 42, y - 4); n:SetText(label)
+      local d = sdlg:CreateFontString(nil, "OVERLAY", "GoldOracleFont_Muted"); d:SetPoint("TOPLEFT", 42, y - 19)
       d:SetWidth(410); d:SetJustifyH("LEFT"); d:SetText(desc)
       sw[key] = c; y = y - 40
     end
@@ -377,7 +451,7 @@ function ns.ToggleSniperSettings()
     check("sound", "dealSound", "Sound on a new deal", "Plays a sound when the top deal changes.")
     check("typo", "typoAlert", "Loud alert on typo listings", "Raid-warning sound and on-screen message for listings at 1/10 of normal or less.")
     local function num(key, label, x, yy, apply)
-      local l = sdlg:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); l:SetPoint("TOPLEFT", x, yy); l:SetText(label)
+      local l = sdlg:CreateFontString(nil, "OVERLAY", "GoldOracleFont_Label"); l:SetPoint("TOPLEFT", x, yy); l:SetText(label)
       local e = CreateFrame("EditBox", nil, sdlg, "InputBoxTemplate")
       e:SetSize(50, 20); e:SetPoint("TOPLEFT", x + 150, yy + 4); e:SetAutoFocus(false)
       local function commit(self) local v = tonumber(self:GetText()); if v and v >= 0 then apply(v) end; self:ClearFocus(); ns.RefreshSniperSettings() end
@@ -389,7 +463,7 @@ function ns.ToggleSniperSettings()
     num("cap", "Spend cap (gold):", 240, y - 6, function(v) o.spendCap = v * 10000 end)
     num("share", "Max % of my gold (0 = off):", 14, y - 34, function(v) o.goldShare = math.min(1, v / 100) end)
     num("profit", "Min profit (gold):", 240, y - 34, function(v) o.minProfit = v * 10000 end)
-    local key = sdlg:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    local key = sdlg:CreateFontString(nil, "OVERLAY", "GoldOracleFont_Muted")
     key:SetPoint("BOTTOMLEFT", 12, 12); key:SetWidth(440); key:SetJustifyH("LEFT")
     key:SetText("Hotkey: Page Up (or Key Bindings > AddOns > GoldOracle). Each press is one step: find, buy, confirm.")
     sdlg:Hide()

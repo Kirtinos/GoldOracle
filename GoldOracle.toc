@@ -2,7 +2,7 @@
 ## Title: GoldOracle
 ## Notes: Hotfix-aware price forecasts and gold tools for WoW: Forever
 ## Author: You
-## Version: 0.9.1
+## Version: 0.10.0
 ## SavedVariables: GoldOracleDB
 
 Items.lua

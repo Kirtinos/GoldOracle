@@ -234,8 +234,8 @@ end
 function ns.PlanLines(plan)
   local out = {}
   local goal = plan.goal
-  out[#out + 1] = "|cffffd100" .. goalTitle(goal) .. "|r"
-  out[#out + 1] = string.format("|cff999999%.1f h/day, %s%s|r", goal.hours, RISK_NAMES[goal.maxRisk or 3],
+  out[#out + 1] = "|cffffc84d" .. goalTitle(goal) .. "|r"
+  out[#out + 1] = string.format("|cff9aa0ac%.1f h/day, %s%s|r", goal.hours, RISK_NAMES[goal.maxRisk or 3],
     goal.deadline and (", by " .. date("%a %d %b", goal.deadline)) or "")
   if plan.error then out[#out + 1] = plan.error; return out end
 
@@ -243,7 +243,7 @@ function ns.PlanLines(plan)
     out[#out + 1] = string.format("Kit costs about |cffffffff%s|r a week at next week's forecast prices:", ns.Money(plan.cost))
     for _, l in ipairs(plan.extra or {}) do
       if l.missing then
-        out[#out + 1] = string.format("   %d x %s: |cffff9933no price yet, search it on the auction house once|r", l.n, ns.ItemName(l.id) or l.id)
+        out[#out + 1] = string.format("   %d x %s: |cffffa64dno price yet, search it on the auction house once|r", l.n, ns.ItemName(l.id) or l.id)
       else
         out[#out + 1] = string.format("   %d x %s at %s = %s", l.n, ns.ItemName(l.id) or l.id, ns.Money(l.unit), ns.Money(l.cost))
       end
@@ -256,22 +256,22 @@ function ns.PlanLines(plan)
     out[#out + 1] = string.format("Need %s. You have %s (%.0f%%): gold %s + items %s across %d character(s).",
       ns.Money(plan.cost), ns.Money(plan.have), pct * 100, ns.Money(plan.assets.gold),
       ns.Money(plan.assets.items), #plan.assets.chars)
-    if plan.need == 0 then out[#out + 1] = "|cff40ff40You can afford it now.|r" end
+    if plan.need == 0 then out[#out + 1] = "|cff66e07aYou can afford it now.|r" end
   end
 
   if plan.itemForecast then
     local f = plan.itemForecast
     if f.label == "FALLING" then
-      out[#out + 1] = string.format("|cff40ff40Tip: price forecast %+.0f%% this week. Waiting may save %s.|r", f.pct * 100,
+      out[#out + 1] = string.format("|cff66e07aTip: price forecast %+.0f%% this week. Waiting may save %s.|r", f.pct * 100,
         ns.Money(-f.pct * plan.cost))
     elseif f.label == "RISING" then
-      out[#out + 1] = string.format("|cffff9933Tip: price forecast %+.0f%%. Buy as soon as you can.|r", f.pct * 100)
+      out[#out + 1] = string.format("|cffffa64dTip: price forecast %+.0f%%. Buy as soon as you can.|r", f.pct * 100)
     end
   end
 
   if goal.kind ~= "kit" and plan.need > 0 then
     out[#out + 1] = " "
-    out[#out + 1] = "|cffffd100Step 1: sell what you don't need|r"
+    out[#out + 1] = "|cffffc84dStep 1: sell what you don't need|r"
     local shown = 0
     for _, t in ipairs(plan.assets.top) do
       if shown >= 5 then break end
@@ -285,12 +285,12 @@ function ns.PlanLines(plan)
     if shown == 0 then out[#out + 1] = "   Nothing big to sell. Visit your bank once so it gets counted." end
     if plan.deals > 0 then
       out[#out + 1] = " "
-      out[#out + 1] = string.format("|cffffd100Step 2: take today's deals|r  about %s profit (/go operations)", ns.Money(plan.deals))
+      out[#out + 1] = string.format("|cffffc84dStep 2: take today's deals|r  about %s profit (/go operations)", ns.Money(plan.deals))
     end
   end
 
   out[#out + 1] = " "
-  out[#out + 1] = "|cffffd100Daily schedule|r"
+  out[#out + 1] = "|cffffc84dDaily schedule|r"
   if #plan.schedule == 0 then
     out[#out + 1] = "   No farms fit your class, skills and risk limit. Try allowing more risk."
   end
@@ -299,7 +299,7 @@ function ns.PlanLines(plan)
       ns.Money(s.gph), ({ "low", "some", "high" })[s.farm.risk or 1])
   end
   if plan.unusedHours > 0 and #plan.schedule > 0 then
-    out[#out + 1] = string.format("   |cff999999%.1f h left over: the markets for these farms can't take more. Use it for snipes and selling.|r", plan.unusedHours)
+    out[#out + 1] = string.format("   |cff9aa0ac%.1f h left over: the markets for these farms can't take more. Use it for snipes and selling.|r", plan.unusedHours)
   end
   if plan.trading > 0 then
     out[#out + 1] = string.format("   + flipping: ~%s/day (your last 14 days)", ns.Money(plan.trading))
@@ -311,9 +311,9 @@ function ns.PlanLines(plan)
     if plan.days then
       local eta = string.format("about %.1f days (%s)", plan.days, date("%a %d %b", plan.eta))
       if plan.onTrack == true then
-        out[#out + 1] = "|cff40ff40On track:|r done in " .. eta .. "."
+        out[#out + 1] = "|cff66e07aOn track:|r done in " .. eta .. "."
       elseif plan.onTrack == false then
-        out[#out + 1] = "|cffff5050Behind:|r at this pace it takes " .. eta .. "."
+        out[#out + 1] = "|cffff6b6bBehind:|r at this pace it takes " .. eta .. "."
         if plan.hoursNeeded then
           out[#out + 1] = string.format("   To make the deadline: about %.1f h/day.", plan.hoursNeeded)
         end
@@ -326,7 +326,7 @@ function ns.PlanLines(plan)
     end
   end
   out[#out + 1] = " "
-  out[#out + 1] = "|cff777777Re-plans itself as prices, your sessions and your gold change. Gold is counted for characters you have logged in on.|r"
+  out[#out + 1] = "|cff7d8290Re-plans itself as prices, your sessions and your gold change. Gold is counted for characters you have logged in on.|r"
   return out
 end
 
