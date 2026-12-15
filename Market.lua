@@ -1,0 +1,97 @@
+-- GoldOracle: market data from tools/fetch_auctions.py (Blizzard's hourly auction
+-- data for your faction house and Blackwater), plus sell-through figures.
+local _, ns = ...
+
+local MAX_SAMPLES = 400
+
+local function insertSample(h, t, p)
+  for _, smp in ipairs(h) do
+    if math.abs(smp[1] - t) < 1800 then return false end   -- already have a price for that half hour
+  end
+  h[#h + 1] = { t, p }
+  return true
+end
+
+-- Merge the market file's price history into the price history the rest of the addon uses.
+function ns.LoadMarket()
+  local m = GoldOracle_Market
+  if type(m) ~= "table" or type(m.items) ~= "table" or not m.generated then return end
+  ns.market = m
+  local db = ns.db
+  if db.marketGenerated == m.generated then return end
+  local added = 0
+  for id, entry in pairs(m.items) do
+    local f = entry.f
+    if f then
+      local h = db.prices[id] or {}
+      db.prices[id] = h
+      for _, pt in ipairs(f.hist or {}) do
+        if insertSample(h, pt[1], pt[2]) then added = added + 1 end
+      end
+      if f.min and f.ts and (f.qty or 0) > 0 and insertSample(h, f.ts, f.min) then added = added + 1 end
+      table.sort(h, function(a, b) return a[1] < b[1] end)
+      while #h > MAX_SAMPLES do table.remove(h, 1) end
+    end
+  end
+  db.marketGenerated = m.generated
+  ns.marketFresh = true
+  local ageH = (ns.Now() - m.generated) / 3600
+  ns.Print(string.format("Market data loaded (%s, %d items, %.0f h old).", m.factionHouse or "?", ns.CountKeys(m.items), ageH))
+end
+
+function ns.CountKeys(t) local n = 0; for _ in pairs(t) do n = n + 1 end; return n end
+
+-- Sell-through for one item. Returns nil without market data.
+function ns.MarketInfo(id)
+  local m = ns.market
+  local e = m and m.items and m.items[id]
+  if not e then return nil end
+  local f, n = e.f or {}, e.n
+  local perDay = f.s7 or (f.s24 and f.s24 > 0 and f.s24) or nil
+  local info = {
+    perDay = perDay, partial = f.s7 == nil, listed = f.qty, listings = f.n,
+    min = f.min, market = f.mkt, neutralMin = n and n.min, neutralListed = n and n.qty,
+    neutralPerDay = n and (n.s7 or n.s24), ageHours = (ns.Now() - (m.generated or 0)) / 3600,
+  }
+  if perDay and perDay > 0 and f.qty then info.daysSupply = f.qty / perDay end
+  return info
+end
+
+-- Supply pressure as a forecast input: lots of stock vs sales pushes prices down.
+function ns.SupplySignal(id)
+  local mi = ns.MarketInfo(id)
+  if not mi or not mi.daysSupply or mi.partial then return nil end
+  if mi.daysSupply > 10 then return -0.04, string.format("%.0f days of stock listed at current sales", mi.daysSupply) end
+  if mi.daysSupply > 5 then return -0.02, string.format("%.0f days of stock listed", mi.daysSupply) end
+  if mi.daysSupply < 0.5 then return 0.04, "stock sells out within half a day" end
+  if mi.daysSupply < 1 then return 0.02, "less than a day of stock listed" end
+  return nil
+end
+
+-- How much of a farm's output the market can take. 1 = sells easily.
+-- Assumes about 3 hours of farming a day and that you can win a quarter of the sales.
+function ns.Liquidity(id, perHour)
+  local mi = ns.MarketInfo(id)
+  if not mi or not mi.perDay or perHour <= 0 then return nil end
+  return math.min(1, (mi.perDay * 0.25) / (perHour * 3))
+end
+
+function ns.SellLine(id)
+  local mi = ns.MarketInfo(id)
+  if not mi then return nil end
+  local parts = {}
+  if mi.perDay then
+    parts[#parts + 1] = string.format("sells ~%s/day%s", ns.Short(mi.perDay), mi.partial and " (early data)" or "")
+  end
+  if mi.listed then parts[#parts + 1] = string.format("%s listed", ns.Short(mi.listed)) end
+  if mi.daysSupply then parts[#parts + 1] = string.format("%.1f days of stock", mi.daysSupply) end
+  if #parts == 0 then return nil end
+  return table.concat(parts, ", ")
+end
+
+function ns.Short(x)
+  if x >= 10000 then return string.format("%.0fk", x / 1000) end
+  if x >= 1000 then return string.format("%.1fk", x / 1000) end
+  if x >= 10 then return string.format("%.0f", x) end
+  return string.format("%.1f", x)
+end
