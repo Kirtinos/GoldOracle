@@ -2,7 +2,7 @@
 ## Title: GoldOracle
 ## Notes: Hotfix-aware price forecasts and gold tools for WoW: Forever
 ## Author: You
-## Version: 0.12.7
+## Version: 0.12.8
 ## SavedVariables: GoldOracleDB
 ## IconTexture: Interface\Icons\INV_Misc_Coin_02
 ## AddonCompartmentFunc: GoldOracle_OnAddonCompartmentClick

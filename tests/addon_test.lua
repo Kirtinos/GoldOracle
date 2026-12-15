@@ -479,3 +479,27 @@ do
   assert(#printed > before and printed[before + 1]:find("test failure", 1, true), "error not printed")
   print("addons list + error report check: ok")
 end
+-- crafting cost floor: a flask far below its material cost is not forecast to stay there
+do
+  local now = ns.Now()
+  local function setPrice(id, p) ns.db.prices[id] = { { now - 60, p } } end
+  setPrice(8846, 5000); setPrice(13423, 3000); setPrice(13468, 400000)   -- Gromsblood, Stonescale, Lotus
+  setPrice(13510, 300000)                                                  -- Titans at 30g
+  local fl = ns.CraftFloor(13510)
+  local want = math.floor((20 * 5000 + 6 * 3000 + 400000) / 0.95 + 0.5)
+  assert(fl == want, "floor " .. tostring(fl) .. " want " .. want)
+  local p = ns.Predict(13510, 7)
+  assert(p.target >= math.floor(fl * 0.85 + 0.5), "forecast below the floor: " .. p.target)
+  local found
+  for _, r in ipairs(p.reasons) do if r.kind == "floor" then found = r.text end end
+  assert(found and found:find("crafters stop making it", 1, true), "no floor reason")
+  -- a flask already above its floor is left alone
+  setPrice(13510, 900000)
+  local q = ns.Predict(13510, 7)
+  for _, r in ipairs(q.reasons) do assert(r.kind ~= "floor", "floor applied above break-even") end
+  -- your own recipe beats the built-in one
+  ns.CharData().crafts[999001] = { out = 13510, reagents = { [8846] = 10 }, qMin = 1 }
+  assert(ns.CraftFloor(13510) == math.floor(10 * 5000 / 0.95 + 0.5), "own recipe not used")
+  ns.CharData().crafts[999001] = nil
+  print("craft floor check: ok (" .. found .. ")")
+end

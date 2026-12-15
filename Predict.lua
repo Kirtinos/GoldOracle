@@ -9,6 +9,34 @@ local WEEK = 7 * 86400
 local RESET = { US = 5 * 86400 + 15 * 3600,   -- Tuesday 7:00 PST
                 EU = 6 * 86400 + 4 * 3600 }   -- Wednesday 5:00 CET
 
+local FLOOR_SLACK = 0.85
+
+-- Break-even price for a crafter who buys the materials: material cost per item,
+-- plus the 5% auction cut. Returns price, short explanation; nil if a price is missing.
+function ns.CraftFloor(id)
+  local reagents, outQ
+  for _, c in pairs(ns.db.chars or {}) do
+    for _, r in pairs(c.crafts or {}) do
+      if r.out == id and r.reagents and next(r.reagents) then
+        reagents, outQ = r.reagents, ((r.qMin or 1) + (r.qMax or r.qMin or 1)) / 2
+        break
+      end
+    end
+    if reagents then break end
+  end
+  local src = "your recipe"
+  if not reagents then reagents, outQ, src = ns.Recipes and ns.Recipes[id], 1, "recipe" end
+  if not reagents then return nil end
+  local cost = 0
+  for rid, q in pairs(reagents) do
+    local p = ns.CurrentPrice(rid) or ns.RefValue(rid)
+    if not p then return nil end
+    cost = cost + p * q
+  end
+  if cost <= 0 then return nil end
+  return floor(cost / (outQ or 1) / 0.95 + 0.5), "material cost, " .. src
+end
+
 function ns.Now() return (ns.clock and ns.clock()) or time() end
 
 function ns.ItemName(id)
@@ -208,6 +236,23 @@ function ns.Predict(id, horizon)
   if target then
     low = floor(target * math.exp(-Z70 * sigma) + 0.5)
     high = floor(target * math.exp(Z70 * sigma) + 0.5)
+  end
+
+  -- Crafting cost floor: crafters stop making an item that sells for less than its
+  -- materials, so the price rarely stays far below that. The forecast is not allowed
+  -- under 85% of break-even (some crafters farm their own materials). The Black Market
+  -- ceiling below still wins if the two meet.
+  local fl, flWhy = ns.CraftFloor(id)
+  if fl and cur and target then
+    local soft = floor(fl * FLOOR_SLACK + 0.5)
+    if target < soft then
+      local newTotal = soft / cur - 1
+      reasons[#reasons + 1] = { v = newTotal - total, kind = "floor",
+        text = string.format("crafters stop making it below ~%s (%s)", ns.Money(fl), flWhy) }
+      total, target = newTotal, soft
+      if low and low < soft then low = floor(soft * 0.95 + 0.5) end
+      if high and high < target then high = target end
+    end
   end
 
   -- Black Market vendor ceiling

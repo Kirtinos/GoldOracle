@@ -61,6 +61,22 @@ ns.Links = {
   [15407] = { 8171, 8150 },           -- Cured Rugged Hide
 }
 
+-- Product -> { [reagent] = count }, for the crafting cost floor. Forever amounts (the
+-- Dec 11 2026 hotfix cut flask and Major Mana costs). Vendor reagents such as vials are
+-- left out. Recipes captured from your own profession windows are used first.
+ns.Recipes = {
+  [13510] = { [8846] = 20, [13423] = 6, [13468] = 1 },    -- Flask of the Titans
+  [13511] = { [13463] = 20, [13467] = 6, [13468] = 1 },   -- Flask of Distilled Wisdom
+  [13512] = { [13463] = 20, [13465] = 6, [13468] = 1 },   -- Flask of Supreme Power
+  [13513] = { [13467] = 20, [13465] = 6, [13468] = 1 },   -- Flask of Chromatic Resistance
+  [13444] = { [13463] = 2, [13467] = 1 },                 -- Major Mana Potion
+  [13446] = { [13464] = 2, [13465] = 1 },                 -- Major Healing Potion
+  [13452] = { [13465] = 2, [13466] = 2 },                 -- Elixir of the Mongoose
+  [13457] = { [7068] = 1, [13463] = 1 },                  -- Greater Fire Protection Potion
+  [12360] = { [12359] = 1, [12363] = 1 },                 -- Arcanite Bar
+  [14342] = { [14256] = 2 },                              -- Mooncloth
+}
+
 -- Black Market vendor (Mister Graphed): unlimited stock caps the auction price.
 -- Values in copper. 50g, or 45g with the Bartering legacy perk.
 ns.CeilingByName = {
