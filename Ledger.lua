@@ -93,6 +93,18 @@ local function seen(key, hour)
   return s[key .. "|" .. hour] or s[key .. "|" .. (hour - 1)] or s[key .. "|" .. (hour + 1)]
 end
 
+-- GetInboxInvoiceInfo returns: invoiceType, itemName, playerName, bid, buyout, deposit,
+-- consignment, moneyDelay, etaHour, etaMin, count, commerceAuction. Count is the 11th.
+-- If the count is missing, use "(N)" from the subject, else 1.
+local function invoice(i, subjectName)
+  local _, itemName, player, bid, buyout, _, cut, _, _, _, count = GetInboxInvoiceInfo(i)
+  local fromSubject = subjectName and tonumber(subjectName:match("%((%d+)%)%s*$"))
+  local name = itemName or (subjectName and subjectName:gsub("%s*%(%d+%)%s*$", ""))
+  count = tonumber(count)
+  if not count or count < 1 then count = fromSubject or 1 end
+  return name, count, bid or 0, buyout or 0, cut or 0, player
+end
+
 function ns.ScanMail()
   if not GetInboxNumItems then return end
   if not PAT.sold then buildPatterns() end
@@ -106,26 +118,22 @@ function ns.ScanMail()
         local handled = false
         local name = subject:match(PAT.sold)
         if name then
-          local invType, itemName, buyer, bid, buyout, deposit, cut, _, _, count = GetInboxInvoiceInfo(i)
-          itemName = itemName or name
-          count = count or 1
-          local gross = (buyout and buyout > 0) and buyout or (bid or 0)
-          local net = (money and money > 0) and money or (gross - (cut or 0))
+          local itemName, count, bid, buyout, cut, buyer = invoice(i, name)
+          local gross = (buyout > 0) and buyout or bid
+          local net = (money and money > 0) and money or (gross - cut)
           local cost, parts = 0, consume(itemName, count)
           for _, p in ipairs(parts) do
             cost = cost + p.cost
             addEvent({ type = "sold", name = itemName, id = idFor(itemName), qty = p.qty,
-              gross = gross * p.qty / count, cut = (cut or 0) * p.qty / count,
+              gross = gross * p.qty / count, cut = cut * p.qty / count,
               net = net * p.qty / count, cost = p.cost, strat = p.strat, buyer = buyer })
           end
           handled = true
         end
         name = not handled and subject:match(PAT.won)
         if name then
-          local _, itemName, _, bid, buyout, _, _, _, _, count = GetInboxInvoiceInfo(i)
-          itemName = itemName or name
-          count = count or 1
-          local paid = (buyout and buyout > 0) and buyout or (bid or 0)
+          local itemName, count, bid, buyout = invoice(i, name)
+          local paid = (buyout > 0) and buyout or bid
           addEvent({ type = "bought", name = itemName, id = idFor(itemName), qty = count, cost = paid })
           ns.LedgerAcquire(itemName, "bought", count, paid)
           handled = true

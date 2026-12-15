@@ -73,10 +73,13 @@ end
 
 -- Full scan results (ReplicateItems). Read in chunks over several frames so the game
 -- never freezes, with a progress bar. Records every item, cheapest per-unit buyout.
+-- The game fires REPLICATE_ITEM_LIST_UPDATE again whenever item details finish loading,
+-- and reading the list makes it load item details. So the list is read once per scan you
+-- start (ns.fullPending) and every other firing is ignored.
 local CHUNK = 3000
 local replicating = false
 function ns.OnReplicateList()
-  if replicating then return end
+  if replicating or not ns.fullPending then return end
   local n = C_AuctionHouse.GetNumReplicateItems and C_AuctionHouse.GetNumReplicateItems() or 0
   if n == 0 then return end
   replicating, ns.fullPending = true, nil
@@ -104,6 +107,11 @@ function ns.OnReplicateList()
   end
   local function step()
     if not replicating then return end
+    if not ns.ahOpen then
+      replicating = false
+      if ns.ProgressDone then ns.ProgressDone("Stopped: auction house closed") end
+      return
+    end
     local last = math.min(n - 1, i + CHUNK - 1)
     for k = i, last do
       local name, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(k)

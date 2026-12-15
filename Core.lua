@@ -9,7 +9,7 @@ local DEFAULTS = {
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.12.0"
+ns.VERSION = "0.12.1"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -41,6 +41,20 @@ function ns.InitDB(saved)
   if not next(db.watch) then for _, id in ipairs(ns.DefaultWatch) do db.watch[id] = true end end
   -- migrations go here, oldest first, e.g. if (db.schema or 0) < 2 then ... end
   if db.opts.horizon == 30 then db.opts.horizon = 7 end   -- the 30-day view was removed in 0.11
+  -- Before 0.12.1 the ledger read the wrong invoice value as the item count (usually 0):
+  -- sales were dropped and purchases saved with quantity 0. Remove those broken entries.
+  if not db.ledgerFix1 then
+    local kept = {}
+    for _, e in ipairs(db.ledger.events) do
+      local bad = (e.qty or 0) <= 0 or (e.net and e.net ~= e.net)
+      if not bad then kept[#kept + 1] = e end
+    end
+    db.ledger.events = kept
+    for _, b in pairs(db.ledger.stock) do
+      if (b.bought or 0) <= 0 then b.bought, b.cost = 0, 0 end
+    end
+    db.ledgerFix1 = true
+  end
   db.schema = SCHEMA
   db.created = db.created or time()
   ns.db = db
@@ -375,7 +389,7 @@ f:SetScript("OnEvent", function(_, event, ...)
   elseif event == "OWNED_AUCTIONS_UPDATED" then ns.OnOwnedUpdated()
   elseif event == "AUCTION_CANCELED" then C_Timer.After(0.5, ns.QueryOwned)
   elseif event == "AUCTION_HOUSE_CLOSED" then
-    ns.ahOpen = false; ns.StopScan(); ns.buy = nil; ns.atNeutral = nil
+    ns.ahOpen = false; ns.StopScan(); ns.CancelReplicate(); ns.buy = nil; ns.atNeutral = nil
     if ns.SessionInfo() then ns.SessionInfo().lastMoney = GetMoney() end
   elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then ns.OnCommodityResults(...)
   elseif event == "ITEM_SEARCH_RESULTS_UPDATED" then ns.OnItemResults(...)

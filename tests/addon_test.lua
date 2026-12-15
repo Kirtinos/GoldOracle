@@ -39,7 +39,7 @@ function hooksecurefunc(t, k, fn) hooks[k] = fn end
 MAIL = {}
 function GetInboxNumItems() return #MAIL end
 function GetInboxHeaderInfo(i) local m = MAIL[i]; return nil, nil, "AH", m.subject, m.money, 0, m.days, m.item ~= nil end
-function GetInboxInvoiceInfo(i) local m = MAIL[i]; return m.inv, m.name, "Buyer", 0, m.buyout, 0, m.cut, 0, 0, m.count end
+function GetInboxInvoiceInfo(i) local m = MAIL[i]; return m.inv, m.name, "Buyer", 0, m.buyout, 0, m.cut, 0, 0, 0, m.count, false end
 function GetInboxItem(i) local m = MAIL[i]; return m.name, m.id, nil, m.count end
 dofile(FIXTURES .. "MarketData.lua")
 LOOT_ITEM_PUSHED_SELF = "You receive item: %s."
@@ -173,6 +173,14 @@ MAIL = { {subject="Auction successful: Gromsblood", money=25*7500*0.95, days=29.
          {subject="Auction expired: Flask of the Titans", money=0, days=29.4, name="Flask of the Titans", id=13510, count=1} }
 core:Fire("MAIL_INBOX_UPDATE"); core:Fire("MAIL_INBOX_UPDATE")  -- second scan must not duplicate
 for _, l in ipairs(ns.LedgerLines(7)) do print((l:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""))) end
+do -- the ledger must count every sale with real numbers
+  local r = ns.LedgerReport(7)
+  local want = 25*7500*0.95 + 2*300000*0.95
+  assert(math.abs(r.income - want) < 1, "ledger income " .. tostring(r.income) .. " want " .. want)
+  assert(r.items["Gromsblood"].sold == 25, "Gromsblood sold " .. tostring(r.items["Gromsblood"].sold))
+  assert(r.items["Flask of the Titans"].sold == 2, "flasks sold")
+  print("ledger check: ok")
+end
 -- GRADING: forecasts logged now, prices a week later
 print("\nGRADING")
 print("logged", ns.LogPredictions(), "waiting", #ns.db.predLog)
@@ -190,7 +198,7 @@ for _ = 1, 400 do end
 -- run the ticker manually: emulate the queue by sending the search directly
 C_AuctionHouse.SendSearchQuery({itemID=8846})
 for _, d in ipairs(ns.deals) do print("deal", d.name, d.kind, d.qty, ns.Money(d.maxUnit), ns.Money(d.profit), d.why) end
-ns.db.lastFull = 0; core:Fire("REPLICATE_ITEM_LIST_UPDATE")
+ns.db.lastFull = 0; ns.fullPending = true; core:Fire("REPLICATE_ITEM_LIST_UPDATE")
 for _, d in ipairs(ns.deals) do print("deal", d.name, d.kind, d.qty, ns.Money(d.maxUnit), ns.Money(d.profit)) end
 local a = ns.PostAdvice(8846); print("advice", ns.Money(a.price), a.duration, table.concat(a.notes, " | "))
 -- buy flow
@@ -356,6 +364,18 @@ core:Fire("REPLICATE_ITEM_LIST_UPDATE")
 local frames_run = 0
 while #DEFER > 0 do local f = table.remove(DEFER, 1); f(); frames_run = frames_run + 1 end
 print("full scan chunks run", frames_run + 1, "active", ns.ProgressActive())
+do -- the game re-fires this event while item details load; nothing may re-read the scan
+  local reads = 0
+  local orig = C_AuctionHouse.GetReplicateItemInfo
+  C_AuctionHouse.GetReplicateItemInfo = function(i) reads = reads + 1; return orig(i) end
+  local before = #printed
+  for _ = 1, 3 do core:Fire("REPLICATE_ITEM_LIST_UPDATE") end
+  while #DEFER > 0 do table.remove(DEFER, 1)() end
+  assert(reads == 0, "full scan re-read after it finished: " .. reads .. " rows")
+  assert(#printed == before, "extra chat lines after the full scan finished")
+  C_AuctionHouse.GetReplicateItemInfo = orig
+  print("full scan re-fire check: ok")
+end
 -- farms list: sort + click + scroll
 ns.ShowPane("farms"); ns.RefreshFarmUI()
 ns.ShowPane("operations"); ns.RefreshOperationsUI()
@@ -400,3 +420,12 @@ local saved = C_AuctionHouse.PlaceBid; C_AuctionHouse.PlaceBid = nil
 ns.LoginHealth()
 C_AuctionHouse.PlaceBid = saved
 print("farms data version", ns.FarmsDataVersion, "farms", #ns.Farms)
+-- saved data from the broken ledger is cleaned on load
+do
+  local db = { ledger = { events = { {type="bought", name="X", qty=0, cost=500, t=1}, {type="sold", name="Y", qty=2, net=10, t=1} },
+    stock = { X = { bought = 0, cost = 500, crafted = 0, looted = 0 } }, mailSeen = {} } }
+  db = ns.InitDB(db)
+  assert(#db.ledger.events == 1 and db.ledger.events[1].name == "Y", "broken ledger entries kept")
+  assert(db.ledger.stock.X.cost == 0, "stock cost not reset")
+  print("ledger cleanup check: ok")
+end
