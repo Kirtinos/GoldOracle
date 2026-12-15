@@ -110,12 +110,12 @@ function ns.Predict(id, horizon)
   local model, lead = ns.ModelFor(id)
   -- kind: which rule produced it. Grading.lua learns a weight per kind from how
   -- past forecasts turned out; contrib keeps the unweighted values for that.
-  local function add(v, text, kind)
+  local function add(v, text, kind, url)
     if abs(v) < 0.002 then return end
     contrib[kind] = (contrib[kind] or 0) + v
     v = v * (weights[kind] or 1)
     total = total + v; evidence = evidence + abs(v)
-    reasons[#reasons + 1] = { v = v, text = text, kind = kind }
+    reasons[#reasons + 1] = { v = v, text = text, kind = kind, url = url }
   end
 
   local cur = ns.CurrentPrice(id)
@@ -131,12 +131,13 @@ function ns.Predict(id, horizon)
         if cur then v = v * min(1, (2 * s.old) / cur) else v = v * 0.5 end
       end
       byKind[s.kind] = byKind[s.kind] or {}
-      table.insert(byKind[s.kind], { v = v * rs, text = s.reason .. " [" .. (s.src or "?") .. "]", kind = s.kind })
+      table.insert(byKind[s.kind], { v = v * rs, text = s.reason .. " [" .. (s.src or "?") .. "]", kind = s.kind,
+        url = s.url or (ns.HistoryURL and ns.HistoryURL(s.src)) })
     end
   end
   for _, list in pairs(byKind) do
     table.sort(list, function(a, b) return abs(a.v) > abs(b.v) end)
-    for i, e in ipairs(list) do add(i == 1 and e.v or e.v * 0.25, e.text, e.kind) end
+    for i, e in ipairs(list) do add(i == 1 and e.v or e.v * 0.25, e.text, e.kind, e.url) end
   end
 
   -- 2. Supply changes on reagents pass through to what is crafted from them

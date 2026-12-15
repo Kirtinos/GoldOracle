@@ -41,12 +41,26 @@ local tiles = {}
 local filter, sortKey, sortDesc = "all", "change", true
 local FILTERS = { { "all", "All" }, { "BUY", "Buy" }, { "SELL", "Sell" }, { "rising", "Rising" }, { "falling", "Falling" }, { "watched", "Watched" } }
 
+local detailLinks = {}
 local function showDetail(p)
+  detailLinks = {}
   if not p then
     detail:SetText(ns.C.muted .. "Click an item for the full reasoning. Right-click for options, shift-click to link it.|r")
     return
   end
-  detail:SetText(ns.FormatForecast(p, true))
+  detail:SetText(ns.FormatForecast(p, true, detailLinks))
+end
+
+-- Links behind a forecast: hotfix and news posts that moved it, newest reasons first.
+local function sourceLinks(p)
+  local out, seen = {}, {}
+  for _, r in ipairs(p.reasons or {}) do
+    if r.url and not seen[r.url] then seen[r.url] = true; out[#out + 1] = { url = r.url, label = r.text } end
+  end
+  for _, h in ipairs(ns.HistoryFor and ns.HistoryFor(p.name) or {}) do
+    if h.url and not seen[h.url] then seen[h.url] = true; out[#out + 1] = { url = h.url, label = h.date .. " " .. h.title } end
+  end
+  return out
 end
 
 local function itemMenu(p)
@@ -62,6 +76,12 @@ local function itemMenu(p)
       ns.db.watch[id] = (not watched) or nil; ns.RefreshUI()
     end },
   }
+  for i, l in ipairs(sourceLinks(p)) do
+    if i > 4 then break end
+    local label = l.label:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    if #label > 46 then label = label:sub(1, 44) .. "..." end
+    entries[#entries + 1] = { text = "Source: " .. label, func = function() ns.ShowLink(l.url, l.label) end }
+  end
   if ns.ModuleOn("alerts") and p.cur then
     entries[#entries + 1] = { text = "Alert me if it drops 10%", func = function() ns.AddAlert(id, "<", math.floor(p.cur * 0.9)) end }
     entries[#entries + 1] = { text = "Alert me if it rises 10%", func = function() ns.AddAlert(id, ">", math.floor(p.cur * 1.1)) end }
@@ -140,6 +160,18 @@ local function buildMain()
   detail = ns.Text(panel)
   detail:SetPoint("TOPLEFT", 10, -8); detail:SetPoint("BOTTOMRIGHT", -10, 8)
   detail:SetJustifyH("LEFT"); detail:SetJustifyV("TOP"); detail:SetSpacing(3)
+  -- [source] links in the reasons are clickable
+  if panel.SetHyperlinksEnabled then pcall(panel.SetHyperlinksEnabled, panel, true) end
+  pcall(panel.SetScript, panel, "OnHyperlinkClick", function(_, link)
+    local n = tonumber(type(link) == "string" and link:match("^goldoracle:link:(%d+)$"))
+    local l = n and detailLinks[n]
+    if l then ns.ShowLink(l.url, l.label) end
+  end)
+  pcall(panel.SetScript, panel, "OnHyperlinkEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_CURSOR"); GameTooltip:SetText("Click to copy the link to the Blizzard post")
+    GameTooltip:Show()
+  end)
+  pcall(panel.SetScript, panel, "OnHyperlinkLeave", function() GameTooltip:Hide() end)
 
   local b1 = button(main, "Price check", 104, function() ns.ScanWatchlist() end, nil,
     "Price check", "Searches your watchlist and farm drops on the auction house.")
@@ -168,7 +200,16 @@ local function buildMain()
   end
 end
 
-function ns.FormatForecast(p, withReasons)
+-- links: when given, reasons with a source get a clickable [source] link, and the
+-- link details are stored in this table by number.
+local function linkTag(links, url, label)
+  if not (links and url) then return "" end
+  for n, l in ipairs(links) do if l.url == url then return string.format(" |cff66bbff|Hgoldoracle:link:%d|h[source]|h|r", n) end end
+  links[#links + 1] = { url = url, label = label }
+  return string.format(" |cff66bbff|Hgoldoracle:link:%d|h[source]|h|r", #links)
+end
+
+function ns.FormatForecast(p, withReasons, links)
   local C = ns.C
   local col = COLORS()[p.label] or ""
   local price = p.cur and string.format("%s -> %s", ns.Money(p.cur), ns.Money(p.target)) or "no price yet"
@@ -191,11 +232,13 @@ function ns.FormatForecast(p, withReasons)
     end
     for i = 1, math.min(4, #p.reasons) do
       local r = p.reasons[i]
-      line = line .. string.format("\n%s%+.1f%%|r  %s%s|r", r.v >= 0 and C.good or C.bad, r.v * 100, C.muted, r.text)
+      line = line .. string.format("\n%s%+.1f%%|r  %s%s|r%s", r.v >= 0 and C.good or C.bad, r.v * 100, C.muted, r.text,
+        linkTag(links, r.url, r.text))
     end
     local hist = ns.HistoryFor and ns.HistoryFor(p.name) or {}
     for i = 1, math.min(2, #hist) do
-      line = line .. string.format("\n%sHistory %s:|r %s%s|r", C.accent2, hist[i].date, C.muted, hist[i].line)
+      line = line .. string.format("\n%sHistory %s:|r %s%s|r%s", C.accent2, hist[i].date, C.muted, hist[i].line,
+        linkTag(links, hist[i].url, hist[i].date .. " " .. hist[i].title))
     end
   end
   return line
@@ -359,4 +402,39 @@ function ns.HookTooltip()
   if TooltipDataProcessor and Enum.TooltipDataType then
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, onTooltip)
   end
+end
+
+-- Link box: WoW can't open a browser, so the address is shown selected for Ctrl+C.
+local linkBox
+function ns.ShowLink(url, label)
+  if not url then return end
+  if not linkBox then
+    local f = CreateFrame("Frame", "GoldOracleLinkBox", UIParent, "BackdropTemplate")
+    f:SetSize(520, 120); f:SetPoint("CENTER", 0, 120); f:SetFrameStrata("DIALOG")
+    if ns.Skin and f.SetBackdrop then
+      f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+      f:SetBackdropColor(unpack(ns.Skin.panel)); f:SetBackdropBorderColor(unpack(ns.Skin.accent))
+    end
+    f:EnableMouse(true); f:SetMovable(true); f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", f.StartMoving); f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f.title = ns.Text(f, "GoldOracleFont_Header"); f.title:SetPoint("TOPLEFT", 12, -10); f.title:SetPoint("RIGHT", -40, 0)
+    f.title:SetJustifyH("LEFT"); if f.title.SetWordWrap then f.title:SetWordWrap(false) end
+    f.eb = ns.EditBox(f, 496, 26); f.eb:SetPoint("TOPLEFT", 12, -40)
+    f.eb:SetScript("OnTextChanged", function(self, user) if user then self:SetText(f.url); self:HighlightText() end end)
+    f.eb:SetScript("OnEscapePressed", function() f:Hide() end)
+    f.eb:SetScript("OnEnterPressed", function() f:Hide() end)
+    f.eb:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+    f.hint = ns.Text(f, "GoldOracleFont_Muted"); f.hint:SetPoint("TOPLEFT", 12, -76)
+    f.hint:SetText("Press Ctrl+C to copy, then paste it into your browser. Escape closes this.")
+    local close = ns.Button(f, "X", 26, 24); close:SetPoint("TOPRIGHT", -8, -8)
+    close:SetScript("OnClick", function() f:Hide() end)
+    tinsert(UISpecialFrames, "GoldOracleLinkBox")
+    linkBox = f
+  end
+  label = (label or "Blizzard post"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+  linkBox.url = url
+  linkBox.title:SetText(label)
+  linkBox.eb:SetText(url)
+  linkBox:Show()
+  linkBox.eb:SetFocus(); linkBox.eb:HighlightText()
 end

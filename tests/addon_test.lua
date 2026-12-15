@@ -429,3 +429,22 @@ do
   assert(db.ledger.stock.X.cost == 0, "stock cost not reset")
   print("ledger cleanup check: ok")
 end
+-- hotfix links: a news post's link reaches the forecast reasons and the copy box
+do
+  GoldOracle_ExternalNews = { generated = 1, posts = { { id = "eu-1-1", title = "Hotfixes test", date = NOW,
+    url = "https://eu.forums.blizzard.com/en/wow/t/1/1", text = "Gromsblood now drops less often." } } }
+  ns.ProcessExternalNews()
+  local p = ns.Predict(8846, 7)
+  local url
+  for _, r in ipairs(p.reasons) do if r.url then url = r.url end end
+  assert(url == "https://eu.forums.blizzard.com/en/wow/t/1/1", "reason lost its link: " .. tostring(url))
+  local links = {}
+  local text = ns.FormatForecast(p, true, links)
+  assert(text:find("|Hgoldoracle:link:1|h[source]|h", 1, true), "no clickable [source] link")
+  assert(links[1].url == url, "link table")
+  assert(not ns.FormatForecast(p, false):find("|H", 1, true), "tooltip line must not carry links")
+  ns.ShowLink(url, "Hotfixes test")
+  assert(ns.HistoryURL("2026-12-11 hotfix") == ns.HotfixURL, "history hotfix link")
+  assert(ns.HistoryURL("2026-12-09 hotfix") == nil, "raid opening is not a hotfix post")
+  print("hotfix links check: ok")
+end

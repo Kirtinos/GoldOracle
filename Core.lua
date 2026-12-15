@@ -9,7 +9,7 @@ local DEFAULTS = {
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.12.2"
+ns.VERSION = "0.12.3"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -70,12 +70,12 @@ local function pruneSignals()
 end
 
 -- Parse a block of notes once. Returns the number of signals added.
-function ns.IngestText(text, title, t, key)
+function ns.IngestText(text, title, t, key, url)
   if not text or text:match("^%s*$") then return 0 end
   key = key or ("text:" .. hash(text))
   if ns.db.newsSeen[key] then return 0 end
   local sigs = ns.ParseNotes(text, title, t or ns.Now())
-  for _, s in ipairs(sigs) do table.insert(ns.db.signals, s) end
+  for _, s in ipairs(sigs) do s.url = url; table.insert(ns.db.signals, s) end
   ns.db.newsSeen[key] = true
   ns.db.newsSeen["text:" .. hash(text)] = true
   table.insert(ns.db.newsLog, { title = title or "notes", t = t or ns.Now(), count = #sigs })
@@ -88,10 +88,19 @@ function ns.ProcessExternalNews()
   local feed = GoldOracle_ExternalNews
   if type(feed) ~= "table" or type(feed.posts) ~= "table" then return end
   local newPosts, newSignals = 0, 0
+  -- Signals saved before links were kept get their post's link back.
+  local urlByTitle = {}
+  for _, post in ipairs(feed.posts) do
+    if post.title and type(post.url) == "string" and post.url ~= "" then urlByTitle[post.title] = post.url end
+  end
+  for _, s in ipairs(ns.db.signals) do
+    if not s.url and s.src and urlByTitle[s.src] then s.url = urlByTitle[s.src] end
+  end
   for _, post in ipairs(feed.posts) do
     local key = "post:" .. tostring(post.id)
     if post.text and not ns.db.newsSeen[key] then
-      newSignals = newSignals + ns.IngestText(post.text, post.title, post.date, key)
+      local url = (type(post.url) == "string" and post.url ~= "") and post.url or nil
+      newSignals = newSignals + ns.IngestText(post.text, post.title, post.date, key, url)
       newPosts = newPosts + 1
     end
   end

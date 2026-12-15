@@ -11,6 +11,22 @@ local _, ns = ...
 
 ns.HistoryVersion = 1   -- bump when entries are added, so they load once
 
+-- Blizzard keeps every WoW: Forever hotfix in one article that it updates in place with
+-- each new date. Hotfix entries link there; an entry can also set its own url.
+ns.HotfixURL = "https://news.blizzard.com/en-us/article/24315281"
+
+local function entryURL(h)
+  if h.url then return h.url end
+  if h.title and h.title:find("^Hotfix") then return ns.HotfixURL end
+end
+
+-- Link for a signal source like "2026-12-11 hotfix" (signals made from this history).
+function ns.HistoryURL(src)
+  local d = type(src) == "string" and src:match("^(%d%d%d%d%-%d%d%-%d%d) hotfix$")
+  if not d then return nil end
+  for _, h in ipairs(ns.History) do if h.date == d then return entryURL(h) end end
+end
+
 ns.History = {
   { date = "2026-11-04", title = "WoW: Forever launches",
     context = { "Launch at 3pm PST with Normal, PvP, Roleplay and Roleplay-PvP rulesets. No WoW Token, no GDKP." } },
@@ -129,12 +145,12 @@ function ns.LoadHistory()
     if not db.newsSeen[key] then
       if h.notes then
         local sigs = ns.ParseNotes(table.concat(h.notes, "\n"), h.title, t)
-        for _, s in ipairs(sigs) do s.src = h.date .. " hotfix"; table.insert(db.signals, s); added = added + 1 end
+        for _, s in ipairs(sigs) do s.src = h.date .. " hotfix"; s.url = entryURL(h); table.insert(db.signals, s); added = added + 1 end
       end
       for _, s in ipairs(h.signals or {}) do
         local e = ns.nameByLower and ns.nameByLower[string.lower(s.name)]
         table.insert(db.signals, { id = e and e.id, name = s.name, dir = s.dir, mag = s.mag, conf = 0.6, kind = s.kind,
-          reason = s.reason, src = h.date .. " hotfix", t = t })
+          reason = s.reason, src = h.date .. " hotfix", url = entryURL(h), t = t })
         added = added + 1
       end
       db.newsSeen[key] = true
@@ -158,7 +174,7 @@ function ns.HistoryFor(name)
     if not hit then
       for _, s in ipairs(h.signals or {}) do if string.lower(s.name) == ln then hit = s.name .. ": " .. s.reason; break end end
     end
-    if hit then out[#out + 1] = { date = h.date, title = h.title, line = hit } end
+    if hit then out[#out + 1] = { date = h.date, title = h.title, line = hit, url = entryURL(h) } end
   end
   return out
 end
