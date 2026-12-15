@@ -5,7 +5,7 @@ collected (tools/cloud_sync.py) and fills its history with it.
 
 It fetches your faction's auction house, the neutral Blackwater house and the lead
 markets (other regions that often move first), and writes one compressed snapshot:
-    {"v": 1, "ts": ..., "rs", "fac", "neu", "names", "leads": [[key, label]],
+    {"v": 2, "ts": ..., "rs", "fac", "neu", "facs", "neus", "names", "leads": [[key, label]],
      "snap": [[house, item, min, market, qty, listings], ...],
      "sold": [[house, item, qty, value], ...]}
 Sales are worked out by comparing with the previous hour's listings, which the workflow
@@ -48,6 +48,7 @@ def cfg_from_env(env=os.environ):
         "commodities_path": "/data/wow/ruleset/{ruleset}/auctions/{house}/commodities",
         "houses_path": "/data/wow/ruleset/{ruleset}/auctions/index",
         "lead_markets": g("GO_LEAD_MARKETS", "us:pvp:horde"),
+        "repo_dir": g("GO_REPO_DIR", "."),      # the checked-out repository (Items.lua, FarmsData.lua)
     }
     if not cfg["client_id"] or not cfg["client_secret"]:
         sys.exit("BNET_CLIENT_ID / BNET_CLIENT_SECRET are not set. Add them as repository secrets (see the README).")
@@ -67,12 +68,45 @@ def open_state(path):
     return db
 
 
+NEUTRAL_WORDS = ("blackwater", "neutral", "steamwheedle")
+
+
+def candidates(api, cfg):
+    """Ruleset, your-faction houses and neutral houses. A ruleset can have several of each
+    (one per group of realms) with the same name; until GO_FACTION_HOUSE_ID /
+    GO_NEUTRAL_HOUSE_ID say which is yours, all of them are collected and your PC picks
+    the one whose prices match your own scans (cloud_sync.pick_house)."""
+    rs = cfg["ruleset_id"]
+    if not rs:
+        rulesets = fa.find_list(api.get("/data/wow/ruleset/index"), "rulesets", "results")
+        pvp = [r for r in rulesets if "pvp" in fa.name_of(r).lower() and "role" not in fa.name_of(r).lower()]
+        rs = str(pvp[0]["id"]) if pvp else "1"
+    data = api.get(cfg["houses_path"].format(ruleset=rs), allow_404=True) or {}
+    houses = [(str(h.get("id")), fa.name_of(h)) for h in fa.find_list(data, "auctions", "auction_houses", "houses")]
+    faction = cfg["faction"].lower()
+    facs = [cfg["faction_house_id"]] if cfg["faction_house_id"] else [h for h, n in houses if faction in n.lower()]
+    neus = [cfg["neutral_house_id"]] if cfg["neutral_house_id"] else \
+        [h for h, n in houses if any(w in n.lower() for w in NEUTRAL_WORDS)]
+    if not facs:
+        sys.exit(f"No {cfg['faction']} auction house found in ruleset {rs}: {houses}")
+    return rs, facs, neus, dict(houses)
+
+
 def collect(api, cfg, db, now=None):
     """One hour's snapshot. Returns the snapshot dict (also cleared from the state file)."""
     now = now or int(time.time())
-    rs, fac, neu, names = fa.discover(api, cfg)
+    rs, facs, neus, names = candidates(api, cfg)
+    if len(facs) > 1:
+        print(f"  {len(facs)} {cfg['faction']} houses ({', '.join(facs)}): collecting all of them until "
+              f"GO_FACTION_HOUSE_ID is set (your PC's companion tells you which is yours)")
+    fac = facs[0] if len(facs) == 1 else None
+    neu = neus[0] if len(neus) == 1 else None
+    # Several houses: keep only the items GoldOracle tracks (and anything that sold), so a
+    # day of snapshots stays small. One house: every item.
     everything = Everything()
-    for house in (fac, neu):
+    if len(facs) + len(neus) > 2:
+        everything = fa.interest_ids({"addon_dir": cfg.get("repo_dir", "."), "wtf_dir": "/nonexistent"}) or everything
+    for house in facs + neus:
         if not house:
             continue
         payloads = [api.get(p.format(ruleset=rs, house=house), allow_404=True)
@@ -82,7 +116,8 @@ def collect(api, cfg, db, now=None):
             print(f"  house {names.get(house, house)}: {n} listings, ~{sold} units sold since last run")
     leads = fa.record_leads(api, cfg, db, now, everything)
     snap = {
-        "v": 1, "ts": now, "region": cfg["region"], "rs": rs, "fac": fac, "neu": neu,
+        "v": 2, "ts": now, "region": cfg["region"], "rs": rs, "fac": fac, "neu": neu,
+        "facs": facs, "neus": neus,
         "names": names, "leads": [list(x) for x in leads],
         "snap": [list(r) for r in db.execute("SELECT house, item, minp, mkt, qty, n FROM snap WHERE ts=?", (now,))],
         "sold": [list(r) for r in db.execute("SELECT house, item, qty, value FROM sold WHERE ts=?", (now,))],

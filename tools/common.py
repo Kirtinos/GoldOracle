@@ -79,3 +79,79 @@ def backup_saved_variables(addon_dir, configured=""):
         for f in old[:-KEEP_BACKUPS]:
             os.remove(f)
     return made
+
+
+# ------------------------------------------------------------- reading saved data
+
+def read_lua_saved(text, var):
+    """Value of one variable in a WoW SavedVariables file (tables, strings, numbers,
+    booleans, nil), as Python dicts/strings/numbers. Read-only: never written back."""
+    import re
+    tok = re.compile(r'\s+|--[^\n]*|"((?:\\.|[^"\\])*)"|(-?(?:\d+\.?\d*(?:[eE][-+]?\d+)?|\.\d+|inf|nan))|'
+                     r'([A-Za-z_][A-Za-z0-9_]*)|(.)', re.S)
+    start = re.search(r'(?m)^' + re.escape(var) + r'\s*=\s*', text)
+    if not start:
+        return None
+    toks, pos = [], start.end()
+    for m in tok.finditer(text, pos):
+        s, n, w, c = m.group(1), m.group(2), m.group(3), m.group(4)
+        if s is not None:
+            toks.append(("s", bytes(s, "utf-8").decode("unicode_escape", "replace")))
+        elif n is not None:
+            toks.append(("n", float(n) if any(x in n for x in ".eEna") else int(n)))
+        elif w is not None:
+            toks.append(("w", w))
+        elif c is not None:
+            toks.append(("c", c))
+            if c == "\n":
+                pass
+    i = 0
+
+    def value():
+        nonlocal i
+        kind, v = toks[i]; i += 1
+        if kind in ("s", "n"):
+            return v
+        if kind == "w":
+            return {"true": True, "false": False, "nil": None}.get(v, v)
+        if v == "-" and toks[i][0] == "n":          # negative number written with a space
+            i += 1
+            return -toks[i - 1][1]
+        if v != "{":
+            raise ValueError(f"unexpected {v!r}")
+        out, n = {}, 1
+        while toks[i] != ("c", "}"):
+            if toks[i] == ("c", "["):
+                i += 1
+                k = value()
+                assert toks[i] == ("c", "]"); i += 1
+                assert toks[i] == ("c", "="); i += 1
+                out[k] = value()
+            elif toks[i][0] == "w" and toks[i + 1] == ("c", "="):
+                k = toks[i][1]; i += 2
+                out[k] = value()
+            else:
+                out[n] = value(); n += 1
+            if toks[i] in (("c", ","), ("c", ";")):
+                i += 1
+        i += 1
+        return out
+    return value()
+
+
+def addon_prices(addon_dir, configured="", key="prices"):
+    """Your in-game scan prices from GoldOracle's save file: {item: [(time, price), ...]}.
+    key "nprices" gives the Blackwater (neutral) house scans."""
+    out = {}
+    for sv in saved_variable_files(addon_dir, configured):
+        try:
+            with open(sv, encoding="utf-8", errors="replace") as fh:
+                db = read_lua_saved(fh.read(), "GoldOracleDB") or {}
+        except (OSError, ValueError, AssertionError, IndexError):
+            continue
+        for item, samples in (db.get(key) or {}).items():
+            if isinstance(item, int) and isinstance(samples, dict):
+                pts = [(s[1], s[2]) for s in samples.values() if isinstance(s, dict) and 1 in s and 2 in s]
+                if pts:
+                    out.setdefault(item, []).extend(pts)
+    return out

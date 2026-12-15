@@ -523,6 +523,17 @@ repositories; this job uses roughly 750-1,500 (about one to two minutes an hour)
 6. Run `run_companion.bat` as usual. It prints "cloud: N new hourly snapshot(s) from
    GitHub" and writes MarketData.lua as before.
 
+**Several auction houses with the same name.** A ruleset can have several "Horde Auction
+House"s (and Blackwater houses), one per group of realms, and Blizzard's list doesn't say
+which is yours. Until it knows, the job collects all of them (only the items GoldOracle
+tracks, to stay small). Your PC's companion then compares each house's prices with your
+own in-game scans and prints "your faction auction house is 115", and suggests adding it
+as repository variable `GO_FACTION_HOUSE_ID` (*Settings -> Secrets and variables ->
+Actions -> Variables*), so the job only fetches your house and uses fewer minutes. It
+needs a few of your scans from around the same hour: open the auction house, press
+*Price check*, log out (so WoW saves them), then run the companion. Blackwater works the
+same way with a Price check at Blackwater.
+
 With `[cloud]` on, the PC doesn't ask Blizzard itself (that would count sales twice), so
 your PC's config.ini doesn't need the Battle.net keys. Treat the GitHub token like a
 password; it can only read this repository's job results.

@@ -81,18 +81,23 @@ def update(db, cfg, now=None, fetch=_get, force=False):
         return None
     setup(db)
     now = now or int(time.time())
-    last = db.execute("SELECT v FROM meta WHERE k='umbral_last'").fetchone()
-    if last and not force:
-        return None
     region = cfg["region"]
-    house = db.execute("SELECT v FROM meta WHERE k='umbral_house'").fetchone()
-    if house:
-        house = house[0]
-    else:
+    want = str(cfg["house_id"]) if cfg.get("house_id") else None      # your house, when known
+    row = db.execute("SELECT v FROM meta WHERE k='umbral_house'").fetchone()
+    switch = bool(want and (not row or row[0] != want))
+    last = db.execute("SELECT v FROM meta WHERE k='umbral_last'").fetchone()
+    if last and not force and not switch:
+        return None
+    if switch and row:
+        # imported before your house was known, from another house: import yours once
+        db.execute("DELETE FROM ext_daily")
+        print(f"  past prices: switching to your auction house {want}")
+    house = want or (row[0] if row else None)
+    if not house:
         house = find_house(fetch(f"/houses?region={region}"), cfg.get("ruleset", "pvp"), cfg["faction"])
         if not house:
             return f"past prices: no {cfg.get('ruleset', 'pvp')} {cfg['faction']} house found at Umbral Market"
-        db.execute("INSERT OR REPLACE INTO meta VALUES ('umbral_house', ?)", (str(house),))
+    db.execute("INSERT OR REPLACE INTO meta VALUES ('umbral_house', ?)", (str(house),))
     data = fetch(f"/history?region={region}&house={house}")
     items, rows = store(db, data, now)
     db.execute("INSERT OR REPLACE INTO meta VALUES ('umbral_last', ?)", (str(now),))

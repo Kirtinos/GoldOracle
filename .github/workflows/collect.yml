@@ -26,7 +26,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: tools
+          sparse-checkout: |
+            tools
+            Items.lua
+            FarmsData.lua
+          sparse-checkout-cone-mode: false
       - name: Restore last hour's listings (to work out sales)
         uses: actions/cache/restore@v4
         with:

@@ -79,6 +79,8 @@ def load_config(path):
         "cloud": g("cloud", "enabled", "off").lower() in ("on", "yes", "true", "1"),
         "cloud_repo": g("cloud", "repo", "Kirtinos/GoldOracle"),
         "cloud_token": g("cloud", "github_token"),
+        "cloud_faction": g("cloud", "faction_house_id"),
+        "cloud_neutral": g("cloud", "neutral_house_id"),
     }
     cfg["namespace"] = cfg["namespace"].format(region=cfg["region"])
     if cfg["cloud"]:
@@ -470,7 +472,10 @@ def export(db, cfg, fac, neu, names, now, leads=()):
 
 def run_cloud(db, cfg, keep_ids, now):
     """Prices come from the hourly snapshots on GitHub instead of from Blizzard directly."""
-    added, fac, neu, names, leads = cloud_sync.sync(db, cfg, keep_ids)
+    scans = common.addon_prices(cfg["addon_dir"], cfg["wtf_dir"])            # your own in-game scans
+    nscans = common.addon_prices(cfg["addon_dir"], cfg["wtf_dir"], "nprices")
+    added, fac, neu, names, leads = cloud_sync.sync(db, cfg, keep_ids, scans=scans, nscans=nscans)
+    cfg["house_id"] = fac          # the past-price import uses your house
     cutoff = now - KEEP_DAYS * 86400
     db.execute("DELETE FROM snap WHERE ts < ?", (cutoff,))
     db.execute("DELETE FROM sold WHERE ts < ?", (cutoff,))

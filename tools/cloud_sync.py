@@ -14,6 +14,7 @@ no Battle.net keys; those live in the repository's secrets.
 import gzip
 import io
 import json
+import math
 import urllib.error
 import urllib.request
 import zipfile
@@ -84,17 +85,68 @@ def store(db, snap, keep_ids):
     db.executemany("INSERT INTO snap VALUES (?,?,?,?,?,?,?)", [
         (ts, h, i, mn, mk, q, n) for h, i, mn, mk, q, n in snap.get("snap", [])
         if i in keep_ids or (h, i) in sold_items])
-    for house in (snap.get("fac"), snap.get("neu")):
-        if house:
-            db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"last_{house}", str(ts)))
+    facs = snap.get("facs") or ([snap["fac"]] if snap.get("fac") else [])
+    neus = snap.get("neus") or ([snap["neu"]] if snap.get("neu") else [])
+    for house in facs + neus:
+        db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"last_{house}", str(ts)))
     db.execute("INSERT OR REPLACE INTO meta VALUES ('cloud_houses', ?)", (json.dumps(
-        {"fac": snap.get("fac"), "neu": snap.get("neu"), "names": snap.get("names", {}),
+        {"facs": facs, "neus": neus, "names": snap.get("names", {}),
          "leads": snap.get("leads", []), "ts": ts}),))
 
 
-def sync(db, cfg, keep_ids, get=_gh, download=_download):
-    """Download snapshots not seen yet. Returns (added, fac, neu, names, leads) from the
-    newest snapshot (names and houses for the export), or raises if nothing is known yet."""
+MATCH_MIN_ITEMS = 4      # items needed in common to decide
+MATCH_MAX_DIFF = 0.20    # typical price difference allowed for "this is your house" (20%)
+
+
+def match_house(db, houses, scans):
+    """Which house's prices match your own in-game scans best.
+    scans: {item: [(time, price)]} from GoldOracle's save file. Returns (house, score,
+    items compared) or (None, ...). Daily midday points (past-price imports) are ignored."""
+    best = []
+    for house in houses:
+        diffs = []
+        for item, pts in scans.items():
+            for t, p in pts[-20:]:
+                if not p or t % 86400 == 43200:
+                    continue
+                row = db.execute("SELECT minp FROM snap WHERE house=? AND item=? AND ABS(ts - ?) < 5400 "
+                                 "ORDER BY ABS(ts - ?) LIMIT 1", (house, item, t, t)).fetchone()
+                if row and row[0]:
+                    diffs.append(abs(math.log(p / row[0])))
+        if len(diffs) >= MATCH_MIN_ITEMS:
+            diffs.sort()
+            best.append((diffs[len(diffs) // 2], len(diffs), house))
+    best.sort()
+    if not best:
+        return None, None, 0
+    score, n, house = best[0]
+    clear = score <= MATCH_MAX_DIFF and (len(best) == 1 or best[1][0] >= score * 1.5 + 0.02)
+    return (house if clear else None), score, n
+
+
+def pick_house(db, cfg, kind, houses, scans):
+    """Your house among several: the config, then an earlier match, then a new match."""
+    if len(houses) == 1:
+        return houses[0]
+    forced = cfg.get("cloud_" + kind)
+    if forced:
+        return forced
+    row = db.execute("SELECT v FROM meta WHERE k=?", ("my_" + kind,)).fetchone()
+    if row and row[0] in houses:
+        return row[0]
+    house, score, n = match_house(db, houses, scans)
+    if house:
+        db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", ("my_" + kind, house))
+        db.commit()
+        print(f"  cloud: your {'Blackwater' if kind == 'neutral' else 'faction'} auction house is {house} "
+              f"(prices of {n} of your scans match within {score * 100:.0f}%)")
+    return house
+
+
+def sync(db, cfg, keep_ids, get=_gh, download=_download, scans=None, nscans=None):
+    """Download snapshots not seen yet. Returns (added, fac, neu, names, leads): your
+    houses (worked out from your own scans when the ruleset has several) and names and
+    lead markets from the newest snapshot. Raises if nothing is known yet."""
     db.execute("CREATE TABLE IF NOT EXISTS cloud_seen (id INTEGER PRIMARY KEY, ts INTEGER)")
     repo, token = cfg["cloud_repo"], cfg["cloud_token"]
     added = 0
@@ -115,4 +167,19 @@ def sync(db, cfg, keep_ids, get=_gh, download=_download):
     if not row:
         raise RuntimeError("no snapshots on GitHub yet: check the workflow ran (Actions tab) and its secrets")
     h = json.loads(row[0])
-    return added, h["fac"], h["neu"], h["names"], [tuple(x) for x in h["leads"]]
+    facs = h.get("facs") or [h["fac"]]
+    neus = h.get("neus") or ([h["neu"]] if h.get("neu") else [])
+    fac = pick_house(db, cfg, "faction", facs, scans or {})
+    neu = pick_house(db, cfg, "neutral", neus, nscans or {}) if neus else None
+    if not fac:
+        raise RuntimeError(
+            f"{len(facs)} {cfg.get('faction', 'faction')} auction houses ({', '.join(facs)}) and not enough of your own "
+            "scans to tell which is yours yet. In game: open the auction house, press Price check, log out "
+            "(so WoW saves it), then run this again.")
+    if len(facs) > 1 and not cfg.get("cloud_faction"):
+        print(f"  cloud: to save GitHub minutes, add repository variable GO_FACTION_HOUSE_ID = {fac}"
+              + (f" and GO_NEUTRAL_HOUSE_ID = {neu}" if neu and len(neus) > 1 else ""))
+    if neus and not neu:
+        print("  cloud: Blackwater house not known yet: do one Price check at Blackwater (Booty Bay etc.)"
+              " and log out, so its prices can be matched")
+    return added, fac, neu, h["names"], [tuple(x) for x in h["leads"]]
