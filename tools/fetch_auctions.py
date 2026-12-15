@@ -35,6 +35,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import model as fmodel  # noqa: E402  (forecasting model, same folder)
 import common           # noqa: E402  (paths outside the addon folder)
+import history_import   # noqa: E402  (one-time import of the last month of prices)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # All history lives outside the AddOns folder, so addon updates never touch it.
@@ -70,6 +71,9 @@ def load_config(path):
         # Other markets watched for early moves: region:ruleset:faction, comma separated ("" = none)
         "lead_markets": g("advanced", "lead_markets", "us:pvp:horde"),
         "model": g("advanced", "model", "on").lower() != "off",
+        # one-time import of about a month of past prices (Data by Umbral Market)
+        "history_import": g("advanced", "history_import", "on").lower() != "off",
+        "ruleset": g("game", "ruleset", "pvp").lower(),
     }
     cfg["namespace"] = cfg["namespace"].format(region=cfg["region"])
     if not cfg["client_id"] or not cfg["client_secret"]:
@@ -383,6 +387,9 @@ def item_block(db, house, iid, now):
         if latest and row[4] < int(latest[0]):   # none listed right now: keep the last price
             b["qty"], b["n"] = 0, 0
     b["hist"] = [[int(t), int(p)] for t, p in hist]
+    # older days from the one-time import (Umbral Market), before our own history starts
+    first_own = int(hist[0][0]) if hist else now - 14 * 86400
+    b["hist"] = history_import.daily_before(db, iid, first_own) + b["hist"]
     # Hours of the week when it sells most (each given as its latest timestamp, so the
     # addon can show it in your local time).
     best = db.execute("""SELECT MAX(ts), SUM(qty) AS q FROM sold WHERE house=? AND item=? AND ts>=?
@@ -410,6 +417,8 @@ def export(db, cfg, fac, neu, names, now, leads=()):
              "GoldOracle_Market = {",
              f"  generated = {now}, region = \"{cfg['region'].upper()}\", faction = \"{cfg['faction']}\",",
              f"  factionHouse = {json.dumps(names.get(fac, fac))}, neutralHouse = {json.dumps(names.get(neu, neu or ''))},",
+             *([f"  umbralFrom = {cov[0]}, umbralUntil = {cov[1] + 86400}, credit = \"Data by Umbral Market\","]
+               if (cov := history_import.coverage(db)) else []),
              "  items = {"]
     count = 0
     skills = []
@@ -468,6 +477,13 @@ def run_once(api, cfg, verbose):
         note = "first snapshot, sales start next hour" if gap is None else f"~{sold} units sold since last run"
         print(f"  {label} house {names.get(house, house)}: {n} listings, {note}")
     leads = record_leads(api, cfg, db, now, keep_ids)
+    try:
+        msg = history_import.update(db, cfg, now, force=cfg.get("force_history", False))
+        cfg["force_history"] = False          # --import-history means once, even with --watch
+        if msg:
+            print("  " + msg)
+    except Exception as e:      # the import is optional: never stop the hourly run for it
+        print(f"  past prices: import failed ({e}); will try again next run")
     count = export(db, cfg, fac, neu, names, now, leads)
     try:
         if common.backup_saved_variables(cfg["addon_dir"], cfg["wtf_dir"]):
@@ -482,8 +498,11 @@ def main():
     ap.add_argument("--config", help="config file (default: %%LOCALAPPDATA%%\\GoldOracle\\config.ini)")
     ap.add_argument("--discover", action="store_true", help="list rulesets and auction houses, then stop")
     ap.add_argument("--watch", type=int, default=0, help="repeat every N minutes")
+    ap.add_argument("--import-history", action="store_true",
+                    help="download the last month of past prices again (normally done once)")
     args = ap.parse_args()
     cfg = load_config(common.find_config(args.config))
+    cfg["force_history"] = args.import_history
     if not os.path.isdir(cfg["addon_dir"]):
         sys.exit(f"addon_dir not found: {cfg['addon_dir']}")
     api = Api(cfg)

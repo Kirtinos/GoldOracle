@@ -2,8 +2,6 @@
 -- data for your faction house and Blackwater), plus sell-through figures.
 local _, ns = ...
 
-local MAX_SAMPLES = 400
-
 local function insertSample(h, t, p)
   for _, smp in ipairs(h) do
     if math.abs(smp[1] - t) < 1800 then return false end   -- already have a price for that half hour
@@ -30,7 +28,7 @@ function ns.LoadMarket()
       end
       if f.min and f.ts and (f.qty or 0) > 0 and insertSample(h, f.ts, f.min) then added = added + 1 end
       table.sort(h, function(a, b) return a[1] < b[1] end)
-      while #h > MAX_SAMPLES do table.remove(h, 1) end
+      ns.CompactPrices(h)
     end
   end
   db.marketGenerated = m.generated

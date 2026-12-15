@@ -452,6 +452,32 @@ buys or cancels, scans on its own, or works around Blizzard's search limits.
 - Tested against a simulated WoW API, not the live client. If something errors in game,
   turn on `/console scriptErrors 1` and send me the message.
 
+## Price chart (v0.14, interactive in v0.15)
+
+Click an item on the Forecast tab: the chart on the right shows its price, a dashed line
+to where the forecast expects it to go (with the likely range), and markers for hotfixes
+(gold), blue posts (blue) and calendar events (purple). Hover a marker for what it was;
+click it to copy the link to the post.
+
+- **Mouse wheel:** zoom in and out around the cursor (as far back as the item's history goes)
+- **Drag:** move earlier or later
+- **Hover:** date and price under the cursor
+- **Right-click:** back to the normal view
+
+## Past prices (v0.15)
+
+Blizzard only shows the auction house as it is right now, so your history normally starts
+the day you first run the companion. On its first run the companion downloads about the
+last month of daily prices for your auction house (once, in one download) from Umbral
+Market's free WoW: Forever price API. After that its own hourly data takes over.
+
+- Older than two weeks, the addon keeps one price per day per item, so a month fits easily.
+- Set `history_import = off` in config.ini to skip it; run
+  `python fetch_auctions.py --import-history` to download it again.
+- Set `ruleset` in config.ini if you don't play on PvP (normal, pvp, rp, rppvp).
+- **Data by Umbral Market** (https://umbralmarket.com/forever). Their terms ask for this
+  credit wherever the prices are shown: it's in the Settings window and on the chart.
+
 ## Announcements and blue posts (v0.13)
 
 Besides hotfixes, GoldOracle reads Blizzard's announcements and other blue posts:

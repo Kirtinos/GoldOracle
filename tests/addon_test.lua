@@ -666,3 +666,43 @@ do
   ns.db.events = {}
   print("chart check: ok (" .. used .. " segments)")
 end
+-- long price history: older than two weeks thinned to one price per day
+do
+  local now = ns.Now()
+  local h = {}
+  for i = 40 * 24, 0, -1 do h[#h + 1] = { now - i * 3600, 1000 + i } end      -- hourly for 40 days
+  ns.CompactPrices(h, now)
+  local old = 0
+  for _, s in ipairs(h) do if s[1] < now - 14 * 86400 then old = old + 1 end end
+  assert(old <= 27 and #h <= 600, "old " .. old .. " total " .. #h)
+  for i = 2, #h do assert(h[i][1] > h[i - 1][1], "order kept") end
+  print("price thinning check: ok (" .. #h .. " kept)")
+end
+-- chart: zoom, move, hover
+do
+  local c = ns.Chart(CreateFrame("Frame"))
+  rawset(c.plot, "GetWidth", function() return 400 end)
+  rawset(c.plot, "GetHeight", function() return 160 end)
+  local id, now = 13463, ns.Now()
+  ns.db.prices[id] = {}
+  for i = 30, 0, -1 do table.insert(ns.db.prices[id], { now - i * 86400, 8000 + i * 30 }) end
+  local p = ns.Predict(id, 7)
+  c:SetForecast(p)
+  local span0 = c.t1 - c.t0
+  c:Zoom(2, 200)                                        -- wheel up twice in the middle
+  assert(c.t1 - c.t0 < span0 * 0.7, "zoom in")
+  c:Zoom(-20, 200)                                      -- zoom far out: stops at the first price
+  assert(c.t0 >= now - 30 * 86400 - 1, "zoomed past the first price")
+  c:Zoom(3, 400)                                        -- zoom in at the right edge (today)
+  local t1 = c.t1
+  c:Pan(-5 * 86400)                                     -- drag left = earlier
+  assert(c.t1 < t1, "pan earlier")
+  c:Pan(100 * 86400)                                    -- can't move past the forecast's end
+  assert(c.t1 <= now + 7 * 86400 + 1, "panned past the forecast")
+  c:Crosshair(120)
+  assert(c.hover and c.crossText:GetText():find("g", 1, true) or c.crossText:GetText():find("s", 1, true), "hover label")
+  c:ResetView()
+  assert(math.abs((c.t1 - c.t0) - span0) < 1, "reset")
+  c:SetForecast(ns.Predict(13510, 7))                   -- another item starts at the default view
+  print("chart interaction check: ok")
+end

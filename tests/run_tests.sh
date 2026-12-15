@@ -8,4 +8,5 @@ gcc host.c -o lua-host "$LIB"
 GOLDORACLE_DIR=.. ./lua-host addon_test.lua > addon_test.log
 echo "addon test: ok ($(wc -l < addon_test.log) log lines, see tests/addon_test.log)"
 python3 companion/model_test.py
+python3 companion/history_test.py
 echo "companion test: ok"

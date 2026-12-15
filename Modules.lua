@@ -67,7 +67,7 @@ end
 function ns.ToggleModules()
   if not dlg then
     dlg = CreateFrame("Frame", "GoldOracleModules", UIParent, "BackdropTemplate")
-    dlg:SetSize(560, 250 + #ns.Modules * 52)
+    dlg:SetSize(560, 274 + #ns.Modules * 52)
     dlg:SetPoint("CENTER")
     ns.Backdrop(dlg, ns.Skin.bg, ns.Skin.accent)
     dlg:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -123,6 +123,13 @@ function ns.ToggleModules()
     end
     local note = ns.Text(dlg, "GoldOracleFont_Muted"); note:SetPoint("TOPLEFT", 18, y - 34)
     note:SetText("Text size and window size apply at once. Colours and row spacing fully update after /reload.")
+
+    -- Credit for the month of past prices the companion imports once
+    local credit = CreateFrame("Button", nil, dlg)
+    credit:SetPoint("BOTTOMLEFT", 18, 10); credit:SetSize(520, 16)
+    local ct = ns.Text(credit, "GoldOracleFont_Muted"); ct:SetAllPoints(); ct:SetJustifyH("LEFT")
+    ct:SetText("Older prices (from before you ran the companion): |cff66bbffData by Umbral Market|r")
+    credit:SetScript("OnClick", function() ns.ShowLink("https://umbralmarket.com/forever", "Umbral Market") end)
 
     -- Modules
     y = y - 64

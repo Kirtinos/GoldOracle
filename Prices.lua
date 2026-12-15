@@ -2,7 +2,33 @@
 -- Uses only searches (not protected actions). Never posts, buys or cancels.
 local _, ns = ...
 
-local MAX_SAMPLES = 400
+local MAX_SAMPLES = 600
+local KEEP_DETAIL = 14 * 86400   -- older than this: one price per day is kept
+
+-- Keep a long history without letting it grow: prices older than two weeks are
+-- thinned to the day's lowest, then the oldest go past MAX_SAMPLES.
+-- h must be sorted oldest first.
+function ns.CompactPrices(h, now)
+  now = now or ns.Now()
+  local cut = now - KEEP_DETAIL
+  if #h > 0 and h[1][1] < cut then
+    local out, day = {}, {}
+    for _, smp in ipairs(h) do
+      if smp[1] < cut then
+        local d = math.floor(smp[1] / 86400)
+        local e = day[d]
+        if not e then e = { math.min(d * 86400 + 43200, cut - 1), smp[2] }; day[d] = e; out[#out + 1] = e
+        elseif smp[2] < e[2] then e[2] = smp[2] end
+      else
+        out[#out + 1] = smp
+      end
+    end
+    table.sort(out, function(x, y) return x[1] < y[1] end)
+    for i = #h, 1, -1 do h[i] = nil end
+    for i, v in ipairs(out) do h[i] = v end
+  end
+  while #h > MAX_SAMPLES do table.remove(h, 1) end
+end
 local MIN_GAP = 600            -- keep at most one sample per item every 10 minutes
 local FULLSCAN_COOLDOWN = 15 * 60
 
@@ -25,7 +51,7 @@ function ns.RecordPrice(id, unitPrice, name)
     last[2] = math.min(last[2], unitPrice)   -- same window: keep the cheapest seen
   else
     h[#h + 1] = { now, unitPrice }
-    while #h > MAX_SAMPLES do table.remove(h, 1) end
+    if #h > MAX_SAMPLES then ns.CompactPrices(h, now) end
   end
 end
 

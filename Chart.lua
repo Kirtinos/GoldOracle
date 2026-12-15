@@ -1,18 +1,22 @@
 -- GoldOracle: price chart for one item, shown next to the forecast's reasoning.
---   solid line   price history (your scans and the market data)
+--   solid line   price history (your scans, Blizzard's market data, older days from
+--                Umbral Market when the companion has them)
 --   dashed lines where the forecast expects the price to go, and its likely range
 --   markers      hotfixes (gold), blue posts (blue) and calendar events (purple);
 --                hover for what it was, click to copy the link to the post
+-- Mouse: wheel zooms, drag moves, hover reads a price, right-click resets the view.
 local _, ns = ...
 
-local floor, max, min = math.floor, math.max, math.min
+local floor, max, min, abs = math.floor, math.max, math.min, math.abs
 local DAY = 86400
 local MAX_POINTS = 160
+local MIN_SPAN = 2 * DAY
 
 local COLORS = {
   price    = { 0.95, 0.80, 0.35, 1 },
   grid     = { 1, 1, 1, 0.07 },
   now      = { 1, 1, 1, 0.25 },
+  cross    = { 1, 1, 1, 0.35 },
   up       = { 0.40, 0.88, 0.48, 1 },
   down     = { 1.00, 0.36, 0.36, 1 },
   flat     = { 0.70, 0.72, 0.78, 1 },
@@ -50,13 +54,36 @@ function ns.Chart(parent)
   c.marks, c.usedMarks = {}, 0
   c.labels, c.usedLabels = {}, 0
   local tries, waiting = 0, false     -- redraw retries before the first layout
+  local view = {}                     -- span / t1 when you zoomed or moved; empty = default
+  local drag, lastDraw = nil, 0
+  local shown                         -- the forecast on screen
+  local st = {}                       -- what's drawn: pts, X, Y, W, H (for the hover read-out)
+
   c.plot = CreateFrame("Frame", nil, c)
   c.plot:SetPoint("TOPLEFT", 44, -22); c.plot:SetPoint("BOTTOMRIGHT", -10, 18)
   c.empty = ns.Text(c, "GoldOracleFont_Muted")
   c.empty:SetPoint("CENTER"); c.empty:SetWidth(300); c.empty:SetJustifyH("CENTER")
   c.legend = ns.Text(c, "GoldOracleFont_Muted")
   c.legend:SetPoint("TOPLEFT", 8, -5); c.legend:SetJustifyH("LEFT")
-  c.legend:SetText("|cfff2cc59—|r price   |cffb3b8c7- -|r forecast   |cffffc74d|||r hotfix   |cff66bbff|||r blue post   |cffbf8cff|||r event")
+  c.legend:SetText("|cfff2cc59—|r price  |cffb3b8c7- -|r forecast  |cffffc74d|||r hotfix  |cff66bbff|||r blue post  |cffbf8cff|||r event")
+  -- credit for older prices (Umbral Market's terms ask for it wherever prices show)
+  c.credit = CreateFrame("Button", nil, c)
+  c.credit:SetPoint("BOTTOMRIGHT", -6, 3); c.credit:SetSize(130, 12)
+  c.credit.text = ns.Text(c.credit, "GoldOracleFont_Muted"); c.credit.text:SetAllPoints(); c.credit.text:SetJustifyH("RIGHT")
+  c.credit.text:SetText("|cff66bbffData by Umbral Market|r")
+  c.credit:SetScript("OnClick", function() ns.ShowLink("https://umbralmarket.com/forever", "Umbral Market") end)
+  c.credit:Hide()
+  c.hint = ns.Text(c, "GoldOracleFont_Muted")
+  c.hint:SetPoint("BOTTOMLEFT", 8, 3); c.hint:SetJustifyH("LEFT")
+  c.hint:SetText("wheel: zoom   drag: move   right-click: reset")
+
+  -- crosshair (not pooled: always exists)
+  c.crossLine = c.plot:CreateLine(nil, "OVERLAY")
+  c.crossLine:SetThickness(1); c.crossLine:SetColorTexture(COLORS.cross[1], COLORS.cross[2], COLORS.cross[3], COLORS.cross[4])
+  c.crossLine:Hide()
+  c.crossDot = c.plot:CreateTexture(nil, "OVERLAY")
+  c.crossDot:SetSize(6, 6); c.crossDot:SetColorTexture(1, 1, 1, 1); c.crossDot:Hide()
+  c.crossText = ns.Text(c.plot, "GoldOracleFont_Body"); c.crossText:Hide()
 
   local function line(color, thick)
     c.usedLines = c.usedLines + 1
@@ -80,6 +107,13 @@ function ns.Chart(parent)
       local a, b = i / n, (i + 0.5) / n
       seg(x1 + dx * a, y1 + dy * a, x1 + dx * b, y1 + dy * b, color, thick)
     end
+  end
+  -- clip a segment to the plot's left/right edges (x only; the y scale always fits)
+  local function clipSeg(x1, y1, x2, y2, W, draw, color, thick)
+    if (x1 < 0 and x2 < 0) or (x1 > W and x2 > W) or x1 == x2 and (x1 < 0 or x1 > W) then return end
+    if x1 < 0 and x2 ~= x1 then y1 = y1 + (y2 - y1) * (0 - x1) / (x2 - x1); x1 = 0 end
+    if x2 > W and x2 ~= x1 then y2 = y1 + (y2 - y1) * (W - x1) / (x2 - x1); x2 = W end
+    draw(x1, y1, x2, y2, color, thick)
   end
   local function label(text, point, x, y, justify)
     c.usedLabels = c.usedLabels + 1
@@ -121,11 +155,31 @@ function ns.Chart(parent)
     for i = 1, #self.labels do self.labels[i]:Hide() end
     self.usedLines, self.usedMarks, self.usedLabels = 0, 0, 0
     self.empty:SetText("")
+    self.credit:Hide()
+    st = {}
+  end
+
+  -- The time window shown: by default the last 7 days (14 for the 7-day forecast)
+  -- up to the forecast's end; zooming and moving change it.
+  local function window(p, now)
+    local horizon = p.horizon or 7
+    local defEnd = now + horizon * DAY
+    local defSpan = (max(7, 2 * horizon) + horizon) * DAY
+    local span = view.span or defSpan
+    local t1 = view.t1 or defEnd
+    return t1 - span, t1, defEnd
+  end
+
+  -- Earliest price we have for the item (limits zooming out and moving left).
+  local function firstPrice(id)
+    local h = ns.db.prices[id]
+    return h and h[1] and h[1][1] or nil
   end
 
   -- p: a forecast from ns.Predict (cur, target, low, high, horizon, signal).
-  function c:SetForecast(p)
-    self.p = p
+  function c:SetForecast(p, keepView)
+    if not keepView and (not shown or not p or shown.id ~= p.id) then view = {} end
+    shown = p
     self:Clear()
     if not p then self.empty:SetText("Click an item to see its price chart."); return end
     local W = num(self.plot:GetWidth(), 0)
@@ -136,36 +190,45 @@ function ns.Chart(parent)
       tries = tries + 1
       if not waiting and C_Timer and tries <= 5 and self:IsVisible() == true then
         waiting = true
-        C_Timer.After(0, function() waiting = false; if self.p == p then self:SetForecast(p) end end)
+        C_Timer.After(0, function() waiting = false; if shown == p then self:SetForecast(p, true) end end)
       end
       return
     end
     tries = 0
     local now = ns.Now()
-    local horizon = p.horizon or 7
-    local back = max(7, 2 * horizon) * DAY
-    local t0, t1 = now - back, now + horizon * DAY
+    local t0, t1 = window(p, now)
+    self.t0, self.t1, self.W, self.H = t0, t1, W, H
 
+    -- one point past each edge, so the line runs to the edge of the chart
+    local all = ns.db.prices[p.id] or {}
     local pts = {}
-    for _, smp in ipairs(ns.db.prices[p.id] or {}) do
-      if smp[1] >= t0 and smp[1] <= now then pts[#pts + 1] = { smp[1], smp[2] } end
+    for i, smp in ipairs(all) do
+      local nextIn = all[i + 1] and all[i + 1][1] >= t0
+      local prevIn = all[i - 1] and all[i - 1][1] <= t1
+      if smp[1] <= now and ((smp[1] >= t0 and smp[1] <= t1) or (smp[1] < t0 and nextIn) or (smp[1] > t1 and prevIn)) then
+        pts[#pts + 1] = { smp[1], smp[2] }
+      end
     end
     table.sort(pts, function(a, b) return a[1] < b[1] end)
     pts = thin(pts)
     if #pts < 2 then
-      self.empty:SetText("Not enough price history yet.\nScan on the auction house or run the companion.")
+      self.empty:SetText("Not enough price history here.\nScan on the auction house, run the companion,\nor zoom out (mouse wheel).")
       return
     end
 
-    -- price scale
+    -- price scale from what's visible
     local lo, hi = math.huge, 0
-    for _, pt in ipairs(pts) do lo = min(lo, pt[2]); hi = max(hi, pt[2]) end
-    for _, v in ipairs({ p.cur, p.target, p.low, p.high }) do if v then lo = min(lo, v); hi = max(hi, v) end end
+    for _, pt in ipairs(pts) do if pt[1] >= t0 and pt[1] <= t1 then lo = min(lo, pt[2]); hi = max(hi, pt[2]) end end
+    if now >= t0 and now <= t1 then
+      for _, v in ipairs({ p.cur, p.target, p.low, p.high }) do if v then lo = min(lo, v); hi = max(hi, v) end end
+    end
+    if lo == math.huge then lo, hi = min(pts[1][2], pts[#pts][2]), max(pts[1][2], pts[#pts][2]) end
     if hi <= lo then hi = lo * 1.05 + 1 end
     local pad = (hi - lo) * 0.08
     lo, hi = max(0, lo - pad), hi + pad
     local function X(t) return (t - t0) / (t1 - t0) * W end
-    local function Y(v) return (v - lo) / (hi - lo) * H end
+    local function Y(v) return max(0, min(H, (v - lo) / (hi - lo) * H)) end
+    st = { X = X, Y = Y, pts = pts, W = W, H = H }
 
     -- grid and labels
     for i = 0, 2 do
@@ -173,37 +236,42 @@ function ns.Chart(parent)
       seg(0, Y(v), W, Y(v), COLORS.grid, 1)
       label(shortMoney(v), "RIGHT", -4, Y(v), "RIGHT")
     end
-    label(date("%d %b", t0), "TOPLEFT", 0, -2, "LEFT")
-    label("now", "TOP", X(now), -2, "CENTER")
-    label(date("%d %b", t1), "TOPRIGHT", W, -2, "RIGHT")
-    seg(X(now), 0, X(now), H, COLORS.now, 1)
+    local fmt = (t1 - t0) > 20 * DAY and "%d %b" or "%a %d"
+    label(date(fmt, floor(t0)), "TOPLEFT", 0, -2, "LEFT")
+    label(date(fmt, floor((t0 + t1) / 2)), "TOP", W / 2, -2, "CENTER")
+    label(date(fmt, floor(t1)), "TOPRIGHT", W, -2, "RIGHT")
+    if now >= t0 and now <= t1 then seg(X(now), 0, X(now), H, COLORS.now, 1) end
 
     -- price history
     for i = 2, #pts do
-      seg(X(pts[i - 1][1]), Y(pts[i - 1][2]), X(pts[i][1]), Y(pts[i][2]), COLORS.price, 2)
+      clipSeg(X(pts[i - 1][1]), Y(pts[i - 1][2]), X(pts[i][1]), Y(pts[i][2]), W, seg, COLORS.price, 2)
     end
+    -- older days from Umbral Market are on screen: show the credit
+    local m = ns.market
+    if m and m.umbralUntil and t0 < m.umbralUntil then self.credit:Show() end
 
     -- forecast from the current price, dashed, with the likely range fainter
     local cur = p.cur or pts[#pts][2]
-    local lastX, lastY = X(pts[#pts][1]), Y(pts[#pts][2])
-    if p.target then
+    if p.target and now <= t1 then
       local col = (p.pct or 0) >= 0.04 and COLORS.up or ((p.pct or 0) <= -0.04 and COLORS.down or COLORS.flat)
       local faint = { col[1], col[2], col[3], 0.35 }
+      local fEnd = now + (p.horizon or 7) * DAY
       local sx, sy = X(now), Y(cur)
-      if lastX < sx - 1 then dashed(lastX, lastY, sx, sy, COLORS.price, 1) end
+      local last = pts[#pts]
+      if last[1] < now then clipSeg(X(last[1]), Y(last[2]), sx, sy, W, dashed, COLORS.price, 1) end
       if p.low and p.high then
-        dashed(sx, sy, X(t1), Y(p.high), faint, 1)
-        dashed(sx, sy, X(t1), Y(p.low), faint, 1)
+        clipSeg(sx, sy, X(fEnd), Y(p.high), W, dashed, faint, 1)
+        clipSeg(sx, sy, X(fEnd), Y(p.low), W, dashed, faint, 1)
       end
-      dashed(sx, sy, X(t1), Y(p.target), col, 2)
-      label(shortMoney(p.target), "RIGHT", X(t1) - 2, Y(p.target) + 9, "RIGHT")
+      clipSeg(sx, sy, X(fEnd), Y(p.target), W, dashed, col, 2)
+      if fEnd <= t1 then label(shortMoney(p.target), "RIGHT", X(fEnd) - 2, Y(p.target) + 9, "RIGHT") end
     end
 
     -- hotfix and blue-post markers
     local name = p.name and string.lower(p.name)
     for _, s in ipairs(ns.db.signals) do
       local mine = (s.id and s.id == p.id) or (not s.id and name and s.name and string.lower(s.name) == name)
-      if mine and s.t and s.t >= t0 and s.t <= now then
+      if mine and s.t and s.t >= t0 and s.t <= min(now, t1) then
         local col = (s.kind == "announce") and COLORS.announce or COLORS.hotfix
         local url = s.url or (ns.HistoryURL and ns.HistoryURL(s.src))
         local body = {}
@@ -213,8 +281,8 @@ function ns.Chart(parent)
       end
     end
     -- calendar events in the window (the weekly reset is left out: it's every week)
-    for _, ev in ipairs(ns.UpcomingEvents and ns.UpcomingEvents(t0) or {}) do
-      if not ev.weekly and ev.t >= t0 and ev.t <= t1 then
+    for _, ev in ipairs(ns.db.events or {}) do
+      if ev.t >= t0 and ev.t <= t1 then
         local body = { ev.auto and "From a blue post" or "From your calendar" }
         if ev.line then body[#body + 1] = ev.line end
         marker(X(ev.t), H, COLORS.event, date("%d %b", ev.t) .. ": " .. ev.name, body, ev.url, ev.name)
@@ -222,7 +290,96 @@ function ns.Chart(parent)
     end
   end
 
-  c:SetScript("OnSizeChanged", function(self) if self.p then self:SetForecast(self.p) end end)
-  c:SetScript("OnShow", function(self) if self.p then self:SetForecast(self.p) end end)
+  -- Interaction ------------------------------------------------------------------------
+  local function cursorX()
+    local x = GetCursorPosition and GetCursorPosition()
+    local s = c.plot:GetEffectiveScale()
+    local left = c.plot:GetLeft()
+    if type(x) ~= "number" or type(s) ~= "number" or type(left) ~= "number" then return nil end
+    return x / s - left
+  end
+
+  -- Zoom around the time under the cursor. steps > 0 zooms in.
+  function c:Zoom(steps, atX)
+    if not shown or not self.t0 then return end
+    local now = ns.Now()
+    local t0, t1 = self.t0, self.t1
+    local span = t1 - t0
+    local frac = (atX and self.W and self.W > 0) and max(0, min(1, atX / self.W)) or 0.5
+    local anchor = t0 + frac * span
+    local first = firstPrice(shown.id) or (now - 14 * DAY)
+    local _, _, defEnd = window(shown, now)
+    local maxSpan = max(defEnd - first, MIN_SPAN)
+    local newSpan = max(MIN_SPAN, min(maxSpan, span * (0.8 ^ steps)))
+    view.span = newSpan
+    view.t1 = anchor - frac * newSpan + newSpan
+    self:Pan(0)
+  end
+
+  -- Move by seconds (positive = later), kept between the first price and the forecast end.
+  function c:Pan(dt)
+    if not shown or not self.t0 then return end
+    local now = ns.Now()
+    local span = view.span or (self.t1 - self.t0)
+    local first = firstPrice(shown.id) or (now - span)
+    local _, _, defEnd = window(shown, now)
+    local t1 = (view.t1 or self.t1) + dt
+    t1 = min(defEnd, max(first + span, t1))
+    view.span, view.t1 = span, t1
+    self:SetForecast(shown, true)
+  end
+
+  function c:ResetView() view = {}; if shown then self:SetForecast(shown, true) end end
+
+  -- What's under the cursor: nearest price point, shown with a line, a dot and a label.
+  local function crosshair(x)
+    if not (st.pts and st.X and x) or x < 0 or x > (st.W or 0) then
+      c.crossLine:Hide(); c.crossDot:Hide(); c.crossText:Hide(); return
+    end
+    local best, bd
+    for _, pt in ipairs(st.pts) do
+      local d = abs(st.X(pt[1]) - x)
+      if not bd or d < bd then best, bd = pt, d end
+    end
+    if not best then return end
+    local px, py = st.X(best[1]), st.Y(best[2])
+    c.crossLine:SetStartPoint("BOTTOMLEFT", c.plot, px, 0); c.crossLine:SetEndPoint("BOTTOMLEFT", c.plot, px, st.H)
+    c.crossLine:Show()
+    c.crossDot:ClearAllPoints(); c.crossDot:SetPoint("CENTER", c.plot, "BOTTOMLEFT", px, py); c.crossDot:Show()
+    local right = px > st.W / 2
+    c.crossText:ClearAllPoints()
+    c.crossText:SetPoint(right and "BOTTOMRIGHT" or "BOTTOMLEFT", c.plot, "BOTTOMLEFT", px + (right and -6 or 6), min(py + 6, st.H - 14))
+    c.crossText:SetText(date("%a %d %b %H:%M", floor(best[1])) .. "  " .. ns.Money(best[2]))
+    c.crossText:Show()
+    c.hover = best
+  end
+  c.Crosshair = function(_, x) crosshair(x) end
+
+  c.plot:EnableMouse(true)
+  if c.plot.EnableMouseWheel then c.plot:EnableMouseWheel(true) end
+  c.plot:SetScript("OnMouseWheel", function(_, delta) c:Zoom(delta, cursorX()) end)
+  c.plot:SetScript("OnMouseDown", function(_, button)
+    if button == "LeftButton" and c.t1 then drag = { x = cursorX(), t1 = c.t1, span = c.t1 - c.t0 } end
+  end)
+  c.plot:SetScript("OnMouseUp", function(_, button)
+    if button == "RightButton" then c:ResetView() end
+    drag = nil
+  end)
+  c.plot:SetScript("OnUpdate", function()
+    local x = (c.plot:IsMouseOver() == true) and cursorX() or nil
+    if drag and drag.x and x and c.W and c.W > 0 then
+      local t = GetTime and GetTime() or 0
+      if t - lastDraw > 0.03 then
+        lastDraw = t
+        view.span, view.t1 = drag.span, drag.t1
+        c:Pan(-(x - drag.x) / c.W * drag.span)
+      end
+    end
+    crosshair(x)
+  end)
+  c.plot:SetScript("OnLeave", function() crosshair(nil) end)
+
+  c:SetScript("OnSizeChanged", function(self) if shown then self:SetForecast(shown, true) end end)
+  c:SetScript("OnShow", function(self) if shown then self:SetForecast(shown, true) end end)
   return c
 end
