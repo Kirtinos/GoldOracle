@@ -36,7 +36,7 @@ local function button(parent, text, w, onClick, kind, tipTitle, tipText)
 end
 
 -- Main forecast pane -----------------------------------------------------------
-local main, list, detail, search
+local main, list, detail, search, chart
 local tiles = {}
 local filter, sortKey, sortDesc = "all", "change", true
 local FILTERS = { { "all", "All" }, { "BUY", "Buy" }, { "SELL", "Sell" }, { "rising", "Rising" }, { "falling", "Falling" }, { "watched", "Watched" } }
@@ -44,6 +44,7 @@ local FILTERS = { { "all", "All" }, { "BUY", "Buy" }, { "SELL", "Sell" }, { "ris
 local detailLinks = {}
 local function showDetail(p)
   detailLinks = {}
+  if chart then chart:SetForecast(p) end
   if not p then
     detail:SetText(ns.C.muted .. "Click an item for the full reasoning. Right-click for options, shift-click to link it.|r")
     return
@@ -157,8 +158,11 @@ local function buildMain()
 
   local panel = ns.Panel(main)
   panel:SetPoint("TOPLEFT", 12, y - 34 - list:Height() - 6); panel:SetPoint("BOTTOMRIGHT", -12, 46)
+  -- price chart on the right, reasoning text on the left
+  chart = ns.Chart(panel)
+  chart:SetPoint("TOPRIGHT", -8, -8); chart:SetPoint("BOTTOMRIGHT", -8, 8); chart:SetWidth(400)
   detail = ns.Text(panel)
-  detail:SetPoint("TOPLEFT", 10, -8); detail:SetPoint("BOTTOMRIGHT", -10, 8)
+  detail:SetPoint("TOPLEFT", 10, -8); detail:SetPoint("BOTTOMRIGHT", chart, "BOTTOMLEFT", -10, 0)
   detail:SetJustifyH("LEFT"); detail:SetJustifyV("TOP"); detail:SetSpacing(3)
   -- [source] links in the reasons are clickable
   if panel.SetHyperlinksEnabled then pcall(panel.SetHyperlinksEnabled, panel, true) end

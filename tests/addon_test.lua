@@ -635,3 +635,34 @@ do
   ns.db.grades = saved
   print("grading margin check: ok")
 end
+-- price chart: history line, dashed forecast, hotfix / blue post / event markers
+do
+  local c = ns.Chart(CreateFrame("Frame"))
+  rawset(c.plot, "GetWidth", function() return 380 end)
+  rawset(c.plot, "GetHeight", function() return 160 end)
+  local id, now = 13463, ns.Now()
+  ns.db.prices[id] = {}
+  for i = 14, 0, -1 do table.insert(ns.db.prices[id], { now - i * 86400, 8000 + i * 50 }) end
+  ns.db.signals = {
+    { id = id, name = "Dreamfoil", kind = "craft", dir = -1, mag = 0.2, conf = 0.75, reason = "recipes need less of it",
+      src = "2026-12-11 hotfix", t = now - 4 * 86400 },
+    { id = id, name = "Dreamfoil", kind = "announce", dir = 1, mag = 0.05, conf = 0.4, reason = "blue post: Alchemy",
+      src = "Forever roadmap", url = "https://example.invalid/post", t = now - 2 * 86400 },
+    { id = id, name = "Dreamfoil", kind = "craft", dir = -1, mag = 0.2, conf = 0.75, reason = "too old to show",
+      src = "old", t = now - 40 * 86400 },
+  }
+  ns.db.events = { { name = "Blackwing Lair", t = now + 3 * 86400, kind = "raid", auto = true } }
+  local p = ns.Predict(id, 7)
+  c:SetForecast(p)
+  assert(c.usedMarks == 3, "expected 3 markers (hotfix, blue post, event), got " .. c.usedMarks)
+  assert(c.marks[2].url == "https://example.invalid/post", "blue post marker keeps its link")
+  assert(c.usedLines > 40, "price line + dashed forecast should draw many segments: " .. c.usedLines)
+  local used = c.usedLines
+  c:SetForecast(p)                                 -- redraw reuses the same pieces
+  assert(c.usedLines == used and #c.lines == used, "chart pieces not reused")
+  ns.db.prices[id] = { { now, 8000 } }
+  c:SetForecast(ns.Predict(id, 7))
+  assert(c.usedLines == 0 and c.empty:GetText():find("Not enough price history", 1, true), "empty state")
+  ns.db.events = {}
+  print("chart check: ok (" .. used .. " segments)")
+end
