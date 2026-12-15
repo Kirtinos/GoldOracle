@@ -794,11 +794,8 @@ function ns.MinimapButton()
   border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder"); border:SetSize(53, 53); border:SetPoint("TOPLEFT")
   mm:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
   mm:SetScript("OnClick", function(_, btn)
-    if btn == "RightButton" then ns.ShowPane("operations") else
-      local any = false
-      for _, p in pairs(ns.panes) do if p:IsShown() then p:Hide(); any = true end end
-      if not any then ns.ShowPane(ns.db.opts.lastPane or "forecast") end
-    end
+    if btn == "RightButton" then ns.Safe(ns.ShowPane, "minimap click")("operations")
+    else SlashCmdList.GOLDORACLE("show") end
   end)
   mm:SetScript("OnDragStart", function(self)
     self:SetScript("OnUpdate", function()

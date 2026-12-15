@@ -467,3 +467,13 @@ do
   IsShiftKeyDown = oldShift
   print("tooltip check: ok (" .. plain .. ")")
 end
+-- addons-list click opens the window; errors are printed instead of thrown
+do
+  for _, p in pairs(ns.panes) do p:Hide() end
+  GoldOracle_OnAddonCompartmentClick(nil, "LeftButton")
+  local before = #printed
+  local boom = ns.Safe(function() error("test failure") end, "test")
+  boom()
+  assert(#printed > before and printed[before + 1]:find("test failure", 1, true), "error not printed")
+  print("addons list + error report check: ok")
+end

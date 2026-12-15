@@ -9,7 +9,7 @@ local DEFAULTS = {
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.12.4"
+ns.VERSION = "0.12.5"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -323,6 +323,25 @@ local function slash(msg)
   else ns.Print("Unknown command. Type /go to see them all.") end
 end
 
+-- Run fn; if it errors, print the error in chat instead of failing silently (the game
+-- hides Lua errors by default, and an error in a slash command leaves the chat box stuck).
+function ns.Safe(fn, what)
+  return function(...)
+    local ok, err = xpcall(fn, function(e) return tostring(e) .. "\n" .. (debugstack and debugstack(2, 4, 0) or "") end, ...)
+    if not ok then
+      ns.Print("|cffff5555Error in " .. (what or "GoldOracle") .. ":|r " .. tostring(err):gsub("Interface\\AddOns\\", ""))
+      ns.Print("Please send this to whoever maintains your GoldOracle.")
+    end
+  end
+end
+
+-- Click on GoldOracle in the game's addons list (the minimap addons button).
+GoldOracle_OnAddonCompartmentClick = function(_, button)
+  ns.Safe(function()
+    if button == "RightButton" then ns.ShowPane("operations") else SlashCmdList.GOLDORACLE("show") end
+  end, "addons list click")()
+end
+
 -- Events --------------------------------------------------------------------------
 local f = CreateFrame("Frame")
 -- Register an event; if a patch removed it, remember that for /go check instead of erroring.
@@ -345,7 +364,7 @@ f:SetScript("OnEvent", function(_, event, ...)
     ns.HookPosts()
     SLASH_GOLDORACLE1 = "/go"
     SLASH_GOLDORACLE2 = "/goldoracle"
-    SlashCmdList.GOLDORACLE = slash
+    SlashCmdList.GOLDORACLE = ns.Safe(slash, "/go")
     ns.HookTooltip()
   elseif event == "PLAYER_LOGIN" then
     listen("AUCTION_HOUSE_SHOW")
