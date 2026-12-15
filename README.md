@@ -86,7 +86,8 @@ Horde house and Blackwater.
 
 **5. Run it**
 Double-click `run_companion.bat` and leave the window open (minimized is fine). Every
-hour it fetches hotfix news and auction data. In game, data loads when you log in or
+hour it updates the addon (once set up, see "Automatic updates"), then fetches hotfix
+news and auction data. In game, data loads when you log in or
 type `/reload`.
 
 - Sales history builds up over time. Sales per day appear after about 6 hours of data
@@ -451,6 +452,40 @@ buys or cancels, scans on its own, or works around Blizzard's search limits.
 - Item IDs are the vanilla ones. Items new to Forever are learned from your scans.
 - Tested against a simulated WoW API, not the live client. If something errors in game,
   turn on `/console scriptErrors 1` and send me the message.
+
+## Automatic updates (v0.13)
+The companion can keep the addon itself up to date. Every hour, before fetching news
+and prices, it checks your GitHub repository for a newer version and installs it into
+the addon folder.
+- Your settings, history, market data and news are never touched.
+- In game, `/reload` or log in to load the new version. The addon then tells you what
+  it kept.
+
+**One-time setup: a read-only GitHub token**
+1. On github.com: your profile picture -> **Settings** -> **Developer settings** ->
+   **Personal access tokens** -> **Fine-grained tokens** -> **Generate new token**.
+2. Name it `GoldOracle updater`, pick an expiration date, and under
+   **Repository access** choose **Only select repositories** -> **GoldOracle**.
+3. Under **Permissions** -> **Repository permissions**, set **Contents** to
+   **Read-only**. Leave everything else as is.
+4. Click **Generate token** and copy it. It starts with `github_pat_`.
+5. Open your settings file (`open_data_folder.bat` -> `config.ini`) and fill in:
+   ```
+   [update]
+   repo = Kirtinos/GoldOracle
+   github_token = github_pat_...
+   ```
+6. Restart `run_companion.bat`. It prints "GoldOracle x is up to date" or
+   "updated GoldOracle x -> y".
+
+`update_now.bat` checks and updates immediately.
+
+The token can only read this one repository. Keep it private like a password: it lives
+only in `config.ini` on your PC. When it expires, generate a new one the same way.
+
+**How versions are published:** each release is a version tag on the repository
+(`v0.13.0`, `v0.14.0`...). The companion only installs tagged versions, never
+half-finished work.
 
 ## Keeping up with Blizzard (v0.12)
 - **`/go check`:** tests every game function GoldOracle uses and reports which
