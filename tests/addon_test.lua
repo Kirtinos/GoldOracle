@@ -619,3 +619,19 @@ do
   assert(k == "drop" and d == 1, "drop rate reduced: price up")
   print("direction words check: ok")
 end
+-- grading: right means the real change landed within 4 points of the forecast
+do
+  local saved = ns.db.grades
+  ns.db.grades = {
+    { t = ns.Now(), id = 1, pct = -0.24, actual = -0.01 },                 -- old-style grade, no dirHit: wrong both ways
+    { t = ns.Now(), id = 1, pct = -0.24, actual = -0.05, dirHit = true },  -- direction right, size wrong
+    { t = ns.Now(), id = 1, pct = -0.24, actual = -0.21, dirHit = true },  -- within 4 points: right
+  }
+  local a = ns.Accuracy(60)
+  assert(a.n == 3 and math.abs(a.hitRate - 1/3) < 1e-9, "hit rate " .. tostring(a.hitRate))
+  assert(math.abs(a.dirRate - 2/3) < 1e-9, "direction rate " .. tostring(a.dirRate))
+  local n, hits = ns.ItemTrackRecord(1)
+  assert(n == 3 and hits == 1, "item track record")
+  ns.db.grades = saved
+  print("grading margin check: ok")
+end

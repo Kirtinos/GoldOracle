@@ -11,7 +11,10 @@ local HORIZON = 7 * DAY
 local LOG_GAP = 20 * 3600       -- at most one saved forecast per item per ~day
 local LEARN_RATE = 0.15
 local W_MIN, W_MAX = 0, 3
-local STABLE = 0.04             -- forecasts under 4% count as "stable"
+local STABLE = 0.04             -- moves under 4% count as "stable" (direction score)
+local MARGIN = 0.04             -- a forecast is right if the real change lands within 4 points of it
+
+local function closeEnough(pred, actual) return abs(actual - pred) <= MARGIN end
 
 ns.KindLabels = {
   craft = "Recipe changes", vendor = "Vendor price changes", drop = "Drop-rate changes",
@@ -82,7 +85,8 @@ function ns.GradePredictions()
         local ap = ns.PriceAt(e.id, e.t + days * DAY, 8 * 3600)
         if ap and e.cur and e.cur > 0 then
           local a = max(-1, min(1, ap / e.cur - 1))
-          table.insert(db.gradesShort, { t = e.t, id = e.id, h = days, pct = e[pk], actual = a, hit = sign(e[pk]) == sign(a) })
+          table.insert(db.gradesShort, { t = e.t, id = e.id, h = days, pct = e[pk], actual = a,
+            hit = closeEnough(e[pk], a), dirHit = sign(e[pk]) == sign(a), v = 2 })
           e[gk] = true
         elseif now - e.t > (days + 2) * DAY then
           e[gk] = true
@@ -101,7 +105,7 @@ function ns.GradePredictions()
         for k, v in pairs(e.c) do if abs(v) > dv then dominant, dv = k, abs(v) end end
         table.insert(db.grades, {
           t = e.t, id = e.id, pct = e.pct, actual = a,
-          hit = sign(e.pct) == sign(a), kind = dominant,
+          hit = closeEnough(e.pct, a), dirHit = sign(e.pct) == sign(a), kind = dominant, v = 2,
         })
         learn(e.c, a, pred)
         graded = graded + 1
@@ -123,23 +127,29 @@ end
 function ns.Accuracy(days)
   local now = ns.Now()
   local from = now - (days or 60) * DAY - HORIZON
-  local n, hits, err, naive = 0, 0, 0, 0
+  local n, hits, dirHits, err, naive = 0, 0, 0, 0, 0
   local byKind = {}
   for _, g in ipairs(ns.db.grades) do
     if g.t >= from then
       n = n + 1
-      if g.hit then hits = hits + 1 end
+      -- grades saved before 0.13.3 only stored the direction score: rescore them
+      local hit = closeEnough(g.pct, g.actual)
+      local dir = g.dirHit
+      if dir == nil then dir = sign(g.pct) == sign(g.actual) end
+      g.hit = hit
+      if hit then hits = hits + 1 end
+      if dir then dirHits = dirHits + 1 end
       err = err + abs(g.actual - g.pct)
       naive = naive + abs(g.actual)          -- "price will not change" baseline
       if g.kind then
         local k = byKind[g.kind] or { n = 0, hits = 0 }
-        k.n = k.n + 1; if g.hit then k.hits = k.hits + 1 end
+        k.n = k.n + 1; if hit then k.hits = k.hits + 1 end
         byKind[g.kind] = k
       end
     end
   end
   return {
-    n = n, hitRate = n > 0 and hits / n or nil,
+    n = n, hitRate = n > 0 and hits / n or nil, dirRate = n > 0 and dirHits / n or nil,
     mae = n > 0 and err / n or nil, naiveMae = n > 0 and naive / n or nil, byKind = byKind,
   }
 end
@@ -157,11 +167,19 @@ function ns.AccuracyLines()
     out[2] = string.format("Waiting to be graded: %d", #ns.db.predLog)
     return out
   end
-  out[#out + 1] = string.format("7-day forecasts, last 60 days: %d graded, %.0f%% got the direction right.", a.n, a.hitRate * 100)
+  out[#out + 1] = string.format("7-day forecasts, last 60 days: %d graded. %.0f%% right (real change within 4 points of the forecast), %.0f%% got the direction right.",
+    a.n, a.hitRate * 100, a.dirRate * 100)
   for _, days in ipairs({ 1, 3 }) do
-    local n, hits = 0, 0
-    for _, g in ipairs(ns.db.gradesShort or {}) do if g.h == days then n = n + 1; if g.hit then hits = hits + 1 end end end
-    if n > 0 then out[#out + 1] = string.format("%d-day forecasts: %d graded, %.0f%% right.", days, n, hits / n * 100) end
+    local n, hits, dirs = 0, 0, 0
+    for _, g in ipairs(ns.db.gradesShort or {}) do
+      if g.h == days then
+        n = n + 1
+        if closeEnough(g.pct, g.actual) then hits = hits + 1 end
+        local d = g.dirHit; if d == nil then d = sign(g.pct) == sign(g.actual) end
+        if d then dirs = dirs + 1 end
+      end
+    end
+    if n > 0 then out[#out + 1] = string.format("%d-day forecasts: %d graded, %.0f%% right, %.0f%% direction right.", days, n, hits / n * 100, dirs / n * 100) end
   end
   local better = (a.naiveMae - a.mae) / max(a.naiveMae, 1e-6) * 100
   out[#out + 1] = string.format("Average miss %.1f%% vs %.1f%% for guessing \"no change\" (%s%.0f%%).",
@@ -177,7 +195,7 @@ end
 function ns.ItemTrackRecord(id)
   local n, hits = 0, 0
   for _, g in ipairs(ns.db.grades) do
-    if g.id == id then n = n + 1; if g.hit then hits = hits + 1 end end
+    if g.id == id then n = n + 1; if closeEnough(g.pct, g.actual) then hits = hits + 1 end end
   end
   return n, hits
 end
