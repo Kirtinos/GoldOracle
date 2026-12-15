@@ -185,19 +185,37 @@ Sales are estimated by comparing hourly snapshots. A listing that disappears whi
 it still had hours left probably sold. Cancelled listings look the same, so items with
 lots of undercutting read a little high.
 
-## Ledger
-`/go ledger` (or the Ledger button) shows sales, purchases and profit for all your
-characters together, with a per-character breakdown. It reads auction-house mail when
-you open your mailbox: sold, won, expired and cancelled. It also records what you
-post.
+## Ledger (v0.16)
+`/go ledger` (or the Ledger tab) is a bank statement for all your characters.
 
-Every sale is labeled by where the item came from:
-- **Flipping:** you bought it on the auction house. Profit is after what you paid.
-- **Crafting:** you made it.
-- **Farming / loot:** you looted or gathered it.
+**Tiles:** money in, money out and net for the chosen period (7 days, 30 days, all time),
+and your net worth now: gold on all characters plus what their bags and banks are worth
+at market value. Hover a tile for details (money in shows each character).
 
-That gives you profit per strategy and per item, plus your own sell-through. Open the
-mailbox before taking mail with another addon, so each mail is seen once.
+**Overview:** money in and money out by category, biggest first, with bars.
+- In: Herbalism, Mining, Skinning, Cloth, Enchanting materials, Potions/flasks/elixirs,
+  Elementals, Other auction sales, Raw gold (looted), Quest rewards, Vendoring,
+  Incoming trade, Mail from players, Other income.
+- Out: Repairs, Auction house purchases, Auction deposits, Vendor purchases, Outgoing
+  trade, Mail sent and postage, Flight paths, Training, Other spending.
+
+The game only says "your gold changed", so each change is put in a category from what you
+were doing at that moment: at a vendor (selling, buying, repairing), at the mailbox (an
+auction sale counts under what you sold, read from the sale mail), at the auction house
+(buying, or a deposit right after posting), trading, at a flight master or trainer,
+looting, or handing in a quest. Anything else goes under "Other". Recording starts with
+v0.16; earlier changes weren't recorded.
+
+**Transactions:** every change, newest first: when, which character, category, amount.
+
+**Auction items:** what you sold through the auction house, per item: how many sold,
+what you earned after the 5% cut, what they cost you (for items you bought to resell),
+profit, and your sold rate (sold out of everything that left the auction house: sold,
+expired or cancelled). Open the mailbox before taking mail with another addon, so each
+mail is seen once.
+
+**Net worth chart** along the bottom, recorded as you play (at most every 30 minutes):
+zoom with the mouse wheel, drag to move, hover to read a value.
 
 ## How good are the forecasts?
 Once a day the addon saves each forecast. Seven days later it compares it with the

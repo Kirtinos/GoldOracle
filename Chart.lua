@@ -165,7 +165,7 @@ function ns.Chart(parent)
   local function window(p, now)
     local horizon = p.horizon or 7
     local defEnd = now + horizon * DAY
-    local defSpan = (max(7, 2 * horizon) + horizon) * DAY
+    local defSpan = p.span or ((max(7, 2 * horizon) + horizon) * DAY)
     local span = view.span or defSpan
     local t1 = view.t1 or defEnd
     return t1 - span, t1, defEnd
@@ -173,7 +173,7 @@ function ns.Chart(parent)
 
   -- Earliest price we have for the item (limits zooming out and moving left).
   local function firstPrice(id)
-    local h = ns.db.prices[id]
+    local h = (shown and shown.series) or ns.db.prices[id]
     return h and h[1] and h[1][1] or nil
   end
 
@@ -201,7 +201,7 @@ function ns.Chart(parent)
     self.t0, self.t1, self.W, self.H = t0, t1, W, H
 
     -- one point past each edge, so the line runs to the edge of the chart
-    local all = ns.db.prices[p.id] or {}
+    local all = p.series or ns.db.prices[p.id] or {}
     local pts = {}
     for i, smp in ipairs(all) do
       local nextIn = all[i + 1] and all[i + 1][1] >= t0
@@ -213,7 +213,8 @@ function ns.Chart(parent)
     table.sort(pts, function(a, b) return a[1] < b[1] end)
     pts = thin(pts)
     if #pts < 2 then
-      self.empty:SetText("Not enough price history here.\nScan on the auction house, run the companion,\nor zoom out (mouse wheel).")
+      self.empty:SetText(p.series and (p.emptyText or "Not enough history yet.")
+        or "Not enough price history here.\nScan on the auction house, run the companion,\nor zoom out (mouse wheel).")
       return
     end
 
@@ -250,7 +251,7 @@ function ns.Chart(parent)
     -- older days from Umbral Market are on screen: show the credit
     local m = ns.market
     local ext = math.max((m and m.umbralUntil) or 0, ns.db.pastUntil or 0)
-    if ext > 0 and t0 < ext then self.credit:Show() end
+    if ext > 0 and t0 < ext and not p.series then self.credit:Show() end
 
     -- forecast from the current price, dashed, with the likely range fainter
     local cur = p.cur or pts[#pts][2]
@@ -283,7 +284,7 @@ function ns.Chart(parent)
       end
     end
     -- calendar events in the window (the weekly reset is left out: it's every week)
-    for _, ev in ipairs(ns.db.events or {}) do
+    for _, ev in ipairs(p.series and {} or ns.db.events or {}) do
       if ev.t >= t0 and ev.t <= t1 then
         local body = { ev.auto and "From a blue post" or "From your calendar" }
         if ev.line then body[#body + 1] = ev.line end
@@ -332,6 +333,16 @@ function ns.Chart(parent)
   end
 
   function c:ResetView() view = {}; if shown then self:SetForecast(shown, true) end end
+
+  -- Any value over time (net worth): pts = { {t, value}, ... } oldest first.
+  -- opts: name, legend, span (seconds shown at first), emptyText.
+  function c:SetSeries(pts, opts)
+    opts = opts or {}
+    self.legend:SetText(opts.legend or ("|cfff2cc59—|r " .. (opts.name or "value")))
+    self.hint:SetText("wheel: zoom   drag: move   right-click: reset")
+    self:SetForecast({ id = "series:" .. (opts.name or ""), name = opts.name, horizon = 0, series = pts,
+      span = opts.span or 30 * DAY, emptyText = opts.emptyText }, shown and shown.series ~= nil)
+  end
 
   -- What's under the cursor: nearest price point, shown with a line, a dot and a label.
   local function crosshair(x)

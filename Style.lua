@@ -366,6 +366,7 @@ function ns.RowList(parent, x, y, width, opts)
     row.bar = row:CreateTexture(nil, "ARTWORK"); row.bar:SetPoint("TOPLEFT"); row.bar:SetPoint("BOTTOMLEFT"); row.bar:SetWidth(3)
     row.bar:SetColorTexture(unpack(ns.Skin.accent)); row.bar:Hide()
     row.hov = row:CreateTexture(nil, "BACKGROUND", nil, 2); row.hov:SetAllPoints(); row.hov:SetColorTexture(unpack(ns.Skin.rowHover)); row.hov:Hide()
+    row.icon = false
     if opts.icon then
       row.icon = row:CreateTexture(nil, "ARTWORK")
       row.icon:SetSize(rh - 6, rh - 6); row.icon:SetPoint("LEFT", 6, 0); row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)

@@ -6,10 +6,11 @@ local DEFAULTS = {
   recipes = {}, links = {}, vendor = {}, lastFull = 0, farmStats = {},
   predLog = {}, grades = {}, weights = {}, chars = {}, alerts = {}, nprices = {}, snipeStats = {}, events = {},
   ledger = { events = {}, stock = {}, mailSeen = {} },
+  money = { tx = {}, worth = {} },
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.15.3"
+ns.VERSION = "0.16.0"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -38,6 +39,9 @@ function ns.InitDB(saved)
   end
   for k, v in pairs(DEFAULTS.opts) do if db.opts[k] == nil then db.opts[k] = v end end
   for k, v in pairs(DEFAULTS.ledger) do if db.ledger[k] == nil then db.ledger[k] = {} end end
+  db.money = db.money or {}
+  db.money.tx = db.money.tx or {}
+  db.money.worth = db.money.worth or {}
   if not next(db.watch) then for _, id in ipairs(ns.DefaultWatch) do db.watch[id] = true end end
   -- migrations go here, oldest first, e.g. if (db.schema or 0) < 2 then ... end
   if db.opts.horizon == 30 then db.opts.horizon = 7 end   -- the 30-day view was removed in 0.11
@@ -434,6 +438,7 @@ f:SetScript("OnEvent", function(_, event, ...)
     ns.LoadPastPrices()
     ns.OpsOpts()
     ns.HookPosts()
+    ns.MoneyHooks()
     SLASH_GOLDORACLE1 = "/go"
     SLASH_GOLDORACLE2 = "/goldoracle"
     SlashCmdList.GOLDORACLE = ns.Safe(slash, "/go")
@@ -451,10 +456,12 @@ f:SetScript("OnEvent", function(_, event, ...)
       "MAIL_INBOX_UPDATE", "COMMODITY_PRICE_UPDATED", "COMMODITY_PURCHASE_SUCCEEDED",
       "COMMODITY_PURCHASE_FAILED", "OWNED_AUCTIONS_UPDATED", "AUCTION_CANCELED",
       "BAG_UPDATE_DELAYED", "BANKFRAME_OPENED", "PLAYERBANKSLOTS_CHANGED", "PLAYER_LOGOUT",
-      "BAG_UPDATE_COOLDOWN" }) do
+      "BAG_UPDATE_COOLDOWN", "TRADE_SHOW", "TRADE_CLOSED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
+      "TRAINER_SHOW", "TRAINER_CLOSED", "LOOT_OPENED", "LOOT_CLOSED", "QUEST_TURNED_IN" }) do
       listen(e)
     end
     ns.PlayerProfile()
+    ns.MoneyInit()
     ns.ResumeSession()
     ns.MinimapButton()
     if not ns.db.opts.bindAsked then ns.db.opts.bindAsked = true; C_Timer.After(6, function() ns.BindKey(false) end) end
@@ -478,6 +485,7 @@ f:SetScript("OnEvent", function(_, event, ...)
     end)
   elseif event == "AUCTION_HOUSE_SHOW" then
     ns.ahOpen = true
+    ns.MoneyContext("ah", true)
     local sz = GetSubZoneText and GetSubZoneText() or ""
     local z = GetZoneText and GetZoneText() or ""
     ns.atNeutral = (sz == "Booty Bay" or sz == "Gadgetzan" or sz == "Everlook") or nil
@@ -490,13 +498,14 @@ f:SetScript("OnEvent", function(_, event, ...)
   elseif event == "AUCTION_CANCELED" then C_Timer.After(0.5, ns.QueryOwned)
   elseif event == "AUCTION_HOUSE_CLOSED" then
     ns.ahOpen = false; ns.StopScan(); ns.CancelReplicate(); ns.buy = nil; ns.atNeutral = nil
+    ns.MoneyContext("ah", false)
     if ns.SessionInfo() then ns.SessionInfo().lastMoney = GetMoney() end
   elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then ns.OnCommodityResults(...)
   elseif event == "ITEM_SEARCH_RESULTS_UPDATED" then ns.OnItemResults(...)
   elseif event == "REPLICATE_ITEM_LIST_UPDATE" then ns.OnReplicateList()
   elseif event == "TRADE_SKILL_SHOW" then C_Timer.After(1, ns.SnapshotRecipes)
   elseif event == "GET_ITEM_INFO_RECEIVED" then ns.OnItemInfo(...)
-  elseif event == "PLAYER_MONEY" then ns.OnMoney(); ns.SnapshotChar("gold")
+  elseif event == "PLAYER_MONEY" then ns.OnMoneyTx(); ns.OnMoney(); ns.SnapshotChar("gold")
   elseif event == "BAG_UPDATE_DELAYED" then
     if not ns.bagTimer then
       ns.bagTimer = true
@@ -514,9 +523,22 @@ f:SetScript("OnEvent", function(_, event, ...)
   elseif event == "PLAYER_DEAD" then ns.OnDeath(false)
   elseif event == "ZONE_CHANGED_NEW_AREA" then ns.OnZone()
   elseif event == "SKILL_LINES_CHANGED" then ns.PlayerProfile()
-  elseif event == "MERCHANT_SHOW" then ns.atMerchant = true
-  elseif event == "MERCHANT_CLOSED" then ns.atMerchant = false; if ns.SessionInfo() then ns.SessionInfo().lastMoney = GetMoney() end
-  elseif event == "MAIL_SHOW" then ns.atMailbox = true; ns.ScanMail()
-  elseif event == "MAIL_CLOSED" then ns.atMailbox = false; if ns.SessionInfo() then ns.SessionInfo().lastMoney = GetMoney() end
+  elseif event == "MERCHANT_SHOW" then ns.atMerchant = true; ns.MoneyContext("merchant", true)
+  elseif event == "MERCHANT_CLOSED" then
+    ns.atMerchant = false; ns.MoneyContext("merchant", false)
+    if ns.SessionInfo() then ns.SessionInfo().lastMoney = GetMoney() end
+  elseif event == "MAIL_SHOW" then ns.atMailbox = true; ns.MoneyContext("mailbox", true); ns.ScanMail()
+  elseif event == "MAIL_CLOSED" then
+    ns.atMailbox = false; ns.MoneyContext("mailbox", false)
+    if ns.SessionInfo() then ns.SessionInfo().lastMoney = GetMoney() end
+  elseif event == "TRADE_SHOW" then ns.MoneyContext("trade", true)
+  elseif event == "TRADE_CLOSED" then ns.MoneyContext("trade", false)
+  elseif event == "TAXIMAP_OPENED" then ns.MoneyContext("taxi", true)
+  elseif event == "TAXIMAP_CLOSED" then ns.MoneyContext("taxi", false)
+  elseif event == "TRAINER_SHOW" then ns.MoneyContext("trainer", true)
+  elseif event == "TRAINER_CLOSED" then ns.MoneyContext("trainer", false)
+  elseif event == "LOOT_OPENED" then ns.MoneyContext("loot", true)
+  elseif event == "LOOT_CLOSED" then ns.MoneyContext("loot", false)
+  elseif event == "QUEST_TURNED_IN" then ns.MoneyQuestReward(select(3, ...))
   end
 end)

@@ -37,7 +37,13 @@ LOOT_ITEM_CREATED_SELF = "You create: %s."
 function UnitName() return "Zug" end
 function UnitFactionGroup() return "Horde" end
 local hooks = {}
-function hooksecurefunc(t, k, fn) hooks[k] = fn end
+-- hooksecurefunc(table, "name", fn) or hooksecurefunc("globalName", fn); several hooks chain
+function hooksecurefunc(t, k, fn)
+  if type(t) == "string" then t, k, fn = _G, t, k end
+  local prev = hooks[k]
+  hooks[k] = prev and function(...) prev(...); fn(...) end or fn
+end
+function TakeInboxMoney() end; function AutoLootMailItem() end; function SendMail() end; function RepairAllItems() end
 MAIL = {}
 function GetInboxNumItems() return #MAIL end
 function GetInboxHeaderInfo(i) local m = MAIL[i]; return nil, nil, "AH", m.subject, m.money, 0, m.days, m.item ~= nil end
@@ -759,3 +765,41 @@ do
 end
 SlashCmdList.GOLDORACLE("posts"); SlashCmdList.GOLDORACLE("show"); SlashCmdList.GOLDORACLE("show")
 print("posts command check: ok")
+-- money record: every gold change gets a category from what you were doing
+do
+  ns.db.money.tx = {}
+  ns.MoneyInit()
+  local function change(d) MONEY = MONEY + d; core:Fire("PLAYER_MONEY") end
+  local function wait() T0 = T0 + 10 end
+  local function lastCat() local tx = ns.db.money.tx; return tx[#tx] and tx[#tx].cat end
+  core:Fire("MERCHANT_SHOW"); change(5000); assert(lastCat() == "vendor", "vendor sale: " .. tostring(lastCat()))
+  hooks.RepairAllItems(); change(-2500); assert(lastCat() == "repair", "repair: " .. tostring(lastCat()))
+  wait(); change(-300); assert(lastCat() == "vendbuy", "vendor purchase")
+  core:Fire("MERCHANT_CLOSED"); wait()
+  MAIL = { { subject = "Auction successful: Dreamfoil (20)", money = 150000, days = 29, inv = "seller", name = "Dreamfoil", buyout = 157894, cut = 7894, count = 20 },
+           { subject = "Hello", money = 20000, days = 29 } }
+  core:Fire("MAIL_SHOW")
+  hooks.TakeInboxMoney(1); change(150000); assert(lastCat() == "herb", "herb sale: " .. tostring(lastCat()))
+  assert(ns.db.money.tx[#ns.db.money.tx].note == "sold Dreamfoil", "sale note")
+  hooks.TakeInboxMoney(2); change(20000); assert(lastCat() == "mailin", "player mail")
+  hooks.SendMail(); change(-30); assert(lastCat() == "mailout", "postage: " .. tostring(lastCat()) .. " n=" .. #ns.db.money.tx)
+  core:Fire("MAIL_CLOSED"); wait()
+  core:Fire("AUCTION_HOUSE_SHOW"); change(-40000); assert(lastCat() == "ahbuy", "ah purchase")
+  hooks.PostCommodity({ id = 8846 }, 1, 5, 7000); change(-600); assert(lastCat() == "ahfee", "deposit: " .. tostring(lastCat()))
+  core:Fire("AUCTION_HOUSE_CLOSED"); wait()
+  core:Fire("TRADE_SHOW"); change(100000); core:Fire("TRADE_CLOSED"); assert(lastCat() == "tradein", "trade in")
+  wait(); core:Fire("TRADE_SHOW"); core:Fire("TRADE_CLOSED"); change(-5000); assert(lastCat() == "tradeout", "trade out after close")
+  wait(); core:Fire("LOOT_OPENED"); change(1234); core:Fire("LOOT_CLOSED"); assert(lastCat() == "loot", "loot")
+  wait(); change(5500); core:Fire("QUEST_TURNED_IN", 123, 0, 5500); assert(lastCat() == "quest", "quest reward after the gold")
+  wait(); core:Fire("QUEST_TURNED_IN", 124, 0, 800); change(800); assert(lastCat() == "quest", "quest reward before the gold")
+  wait(); core:Fire("TAXIMAP_OPENED"); core:Fire("TAXIMAP_CLOSED"); change(-900); assert(lastCat() == "flight", "flight")
+  wait(); change(-77); assert(lastCat() == "otherout", "other")
+  local s = ns.MoneySummary(7)
+  assert(s.cats.herb == 150000 and s.cats.repair == -2500 and s.inTotal > 0 and s.outTotal > 0, "summary")
+  assert(#ns.db.money.worth >= 1, "net worth recorded")
+  -- the ledger page: all three views and the chart
+  ns.ShowPane("ledger")
+  for _, v in ipairs({ "overview", "tx", "items" }) do ns.SetLedgerView(v, 30) end
+  ns.SetLedgerView("overview", false)
+  print("money record check: ok (" .. #ns.db.money.tx .. " transactions)")
+end
