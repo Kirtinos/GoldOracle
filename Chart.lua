@@ -407,7 +407,7 @@ function ns.ShowChart(p)
   if not win then
     win = CreateFrame("Frame", "GoldOracleChart", UIParent, "BackdropTemplate")
     win:SetSize(820, 480); win:SetPoint("CENTER", 0, 40)
-    win:SetFrameStrata("HIGH"); win:SetClampedToScreen(true)
+    win:SetFrameStrata("FULLSCREEN"); win:SetClampedToScreen(true)   -- above the main window (DIALOG)
     if ns.Backdrop then ns.Backdrop(win, ns.Skin.bg, ns.Skin.accent) end
     win:EnableMouse(true); win:SetMovable(true); win:RegisterForDrag("LeftButton")
     win:SetScript("OnDragStart", win.StartMoving); win:SetScript("OnDragStop", win.StopMovingOrSizing)
@@ -431,6 +431,7 @@ function ns.ShowChart(p)
     (p.pct or 0) * 100, range, p.signal or "HOLD"))
   win.p = p
   win:Show()
+  if win.Raise then win:Raise() end
   win.chart:SetForecast(p)
 end
 

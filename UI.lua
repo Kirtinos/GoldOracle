@@ -494,7 +494,7 @@ function ns.ShowLink(url, label)
   if not url then return end
   if not linkBox then
     local f = CreateFrame("Frame", "GoldOracleLinkBox", UIParent, "BackdropTemplate")
-    f:SetSize(520, 120); f:SetPoint("CENTER", 0, 120); f:SetFrameStrata("DIALOG")
+    f:SetSize(520, 120); f:SetPoint("CENTER", 0, 120); f:SetFrameStrata("FULLSCREEN_DIALOG")
     if ns.Skin and f.SetBackdrop then
       f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
       f:SetBackdropColor(unpack(ns.Skin.panel)); f:SetBackdropBorderColor(unpack(ns.Skin.accent))
