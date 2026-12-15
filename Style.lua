@@ -608,8 +608,9 @@ function ns.Window(name, key, subtitle)
     -- The subtitle stops 12px before the first tab and hides when there is no room,
     -- so it never runs under the tabs (bigger text sizes make the tabs wider).
     f.subtitle:SetPoint("RIGHT", prev, "LEFT", -12, 0)
-    local l, r = tonumber(prev:GetLeft()), tonumber(title:GetRight())
-    if l and r then f.subtitle:SetShown(l - r - 22 >= 60) end
+    -- Before the first draw the game returns no position at all, so check the type.
+    local l, r = prev:GetLeft(), title:GetRight()
+    if type(l) == "number" and type(r) == "number" then f.subtitle:SetShown(l - r - 22 >= 60) end
   end
   f:HookScript("OnShow", function() C_Timer.After(0, f.layoutTabs) end)
   f.layoutTabs()

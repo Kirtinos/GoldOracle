@@ -7,6 +7,8 @@ FIXTURES = ADDON_DIR .. "tests/fixtures/"
 NOW = 1765900000  -- mid Dec 2025-ish epoch; only differences matter
 local function mock() local t = {}; return setmetatable(t, {__index=function(_, k)
   if k=="GetStringHeight" then return function() return 100 end end
+  -- like the game: positions are nothing at all until a frame has been laid out
+  if k=="GetLeft" or k=="GetRight" or k=="GetTop" or k=="GetBottom" then return function() end end
   return function() return mock() end end}) end
 local frames = {}
 function CreateFrame() local f = mock(); local h = {}
