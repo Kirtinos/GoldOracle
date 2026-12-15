@@ -111,7 +111,7 @@ Thorium Ore no longer drops from Scarlet Monastery chests.
 ]] } } }
 
 local ADDON, ns = "GoldOracle", {}
-for _, f in ipairs({"Items","Style","Modules","NewsData_skip","Parser","History","Predict","Market","Events","Grading","Farms","Prices","Shocks","UI","Session","FarmUI","Ledger","Operations","OperationsUI","Planner","PlannerUI","Crafting","Alerts","Disenchant","ToolsUI","Core"}) do
+for _, f in ipairs({"Items","Style","Modules","NewsData_skip","Parser","History","Predict","Market","Events","Grading","FarmsData","Farms","Prices","Shocks","UI","Session","FarmUI","Ledger","Operations","OperationsUI","Planner","PlannerUI","Crafting","Alerts","Disenchant","ToolsUI","Health","Core"}) do
   if f ~= "NewsData_skip" then
     local chunk = assert(loadfile(ADDON_DIR .. f .. ".lua"))
     chunk(ADDON, ns)
@@ -393,3 +393,10 @@ SlashCmdList.GOLDORACLE("history Gromsblood")
 SlashCmdList.GOLDORACLE("horizon 30")
 print("horizons", table.concat(ns.Horizons, ","))
 local p = ns.Predict(8846, 7); print((ns.FormatForecast(p, true):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r","")))
+print("\nHEALTH")
+GetBuildInfo = function() return "1.60.2", "71500", "Dec 20 2026", 16002 end
+SlashCmdList.GOLDORACLE("check")
+local saved = C_AuctionHouse.PlaceBid; C_AuctionHouse.PlaceBid = nil
+ns.LoginHealth()
+C_AuctionHouse.PlaceBid = saved
+print("farms data version", ns.FarmsDataVersion, "farms", #ns.Farms)

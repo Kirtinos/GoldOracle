@@ -9,7 +9,7 @@ local DEFAULTS = {
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.11.0"
+ns.VERSION = "0.12.0"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -159,6 +159,7 @@ local HELP = {
     { "minimap on|off", "show or hide the minimap button" },
     { "weights reset", "start forecast self-tuning over" },
     { "data", "what history is saved and where (it survives addon updates)" },
+    { "check", "health check: are all the game functions GoldOracle uses still there?" },
     { "clear", "forget all hotfix signals" },
   } },
 }
@@ -194,6 +195,7 @@ local function slash(msg)
     if not any then ns.ShowPane(ns.db.opts.lastPane or "forecast") end
   elseif cmd == "forecast" then ns.ShowPane("forecast")
   elseif cmd == "modules" then ns.ToggleModules()
+  elseif cmd == "check" then ns.PrintHealth()
   elseif cmd == "data" then
     ns.Print("Saved: " .. ns.DataSummary())
     ns.Print("Kept by WoW in WTF\\Account\\<account>\\SavedVariables\\GoldOracle.lua (not in the addon folder).")
@@ -300,8 +302,13 @@ end
 
 -- Events --------------------------------------------------------------------------
 local f = CreateFrame("Frame")
-f:RegisterEvent("ADDON_LOADED")
-f:RegisterEvent("PLAYER_LOGIN")
+-- Register an event; if a patch removed it, remember that for /go check instead of erroring.
+local function listen(e)
+  local ok = pcall(f.RegisterEvent, f, e)
+  if not ok then ns.eventErrors = ns.eventErrors or {}; table.insert(ns.eventErrors, e) end
+end
+listen("ADDON_LOADED")
+listen("PLAYER_LOGIN")
 f:SetScript("OnEvent", function(_, event, ...)
   if event == "ADDON_LOADED" and ... == ADDON then
     GoldOracleDB = ns.InitDB(GoldOracleDB)
@@ -318,26 +325,27 @@ f:SetScript("OnEvent", function(_, event, ...)
     SlashCmdList.GOLDORACLE = slash
     ns.HookTooltip()
   elseif event == "PLAYER_LOGIN" then
-    f:RegisterEvent("AUCTION_HOUSE_SHOW")
-    f:RegisterEvent("AUCTION_HOUSE_CLOSED")
-    f:RegisterEvent("COMMODITY_SEARCH_RESULTS_UPDATED")
-    f:RegisterEvent("ITEM_SEARCH_RESULTS_UPDATED")
-    f:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
-    f:RegisterEvent("TRADE_SKILL_SHOW")
-    f:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+    listen("AUCTION_HOUSE_SHOW")
+    listen("AUCTION_HOUSE_CLOSED")
+    listen("COMMODITY_SEARCH_RESULTS_UPDATED")
+    listen("ITEM_SEARCH_RESULTS_UPDATED")
+    listen("REPLICATE_ITEM_LIST_UPDATE")
+    listen("TRADE_SKILL_SHOW")
+    listen("GET_ITEM_INFO_RECEIVED")
     for _, e in ipairs({ "PLAYER_MONEY", "CHAT_MSG_LOOT", "PLAYER_DEAD", "ZONE_CHANGED_NEW_AREA",
       "MERCHANT_SHOW", "MERCHANT_CLOSED", "MAIL_SHOW", "MAIL_CLOSED", "SKILL_LINES_CHANGED",
       "MAIL_INBOX_UPDATE", "COMMODITY_PRICE_UPDATED", "COMMODITY_PURCHASE_SUCCEEDED",
       "COMMODITY_PURCHASE_FAILED", "OWNED_AUCTIONS_UPDATED", "AUCTION_CANCELED",
       "BAG_UPDATE_DELAYED", "BANKFRAME_OPENED", "PLAYERBANKSLOTS_CHANGED", "PLAYER_LOGOUT",
       "BAG_UPDATE_COOLDOWN" }) do
-      pcall(f.RegisterEvent, f, e)
+      listen(e)
     end
     ns.PlayerProfile()
     ns.ResumeSession()
     ns.MinimapButton()
     if not ns.db.opts.bindAsked then ns.db.opts.bindAsked = true; C_Timer.After(6, function() ns.BindKey(false) end) end
     C_Timer.After(5, function()
+      ns.LoginHealth()
       ns.LoadHistory()
       ns.ProcessExternalNews()
       ns.CheckAllVendorPrices()

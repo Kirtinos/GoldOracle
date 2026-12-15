@@ -438,7 +438,7 @@ SM chest and Blackmaw Hold farms are left out. Treat the list as a starting poin
 your own sessions fill it in.
 
 ## Commands
-`/go`, `/go plan`, `/go operations`, `/go snipe`, `/go set ...`, `/go ledger`, `/go accuracy`, `/go weights reset`, `/go farms`, `/go best`, `/go farm start <key>`, `/go farm stop`, `/go ganked`, `/go hints on|off`, `/go paste`, `/go scan`, `/go full`, `/go add <item>`, `/go remove <item>`,
+`/go`, `/go check`, `/go history`, `/go plan`, `/go operations`, `/go snipe`, `/go set ...`, `/go ledger`, `/go accuracy`, `/go weights reset`, `/go farms`, `/go best`, `/go farm start <key>`, `/go farm stop`, `/go ganked`, `/go hints on|off`, `/go paste`, `/go scan`, `/go full`, `/go add <item>`, `/go remove <item>`,
 `/go list`, `/go explain <item>`, `/go news`, `/go region us|eu`, `/go bartering on|off`,
 `/go tooltip on|off`, `/go clear`
 
@@ -451,6 +451,27 @@ buys or cancels, scans on its own, or works around Blizzard's search limits.
 - Item IDs are the vanilla ones. Items new to Forever are learned from your scans.
 - Tested against a simulated WoW API, not the live client. If something errors in game,
   turn on `/console scriptErrors 1` and send me the message.
+
+## Keeping up with Blizzard (v0.12)
+- **`/go check`:** tests every game function GoldOracle uses and reports which
+  feature is affected if one is missing. It also compares your game client's
+  interface number with the one GoldOracle is marked for, and shows how fresh the
+  market data and hotfix news are. If something is wrong at login, you get a one-line
+  warning pointing to it.
+- **Data files**, separate from the code, so game changes are quick to apply:
+
+  | File | What it holds |
+  |---|---|
+  | `Items.lua` | Known items, recipe links, Black Market price caps |
+  | `FarmsData.lua` | Farm spots, yields, starting prices (`ns.FarmsDataVersion`) |
+  | `History.lua` | Blizzard's changes since launch (`ns.HistoryVersion`). Adding entries and bumping the version loads them once on everyone's next login. |
+  | `Disenchant.lua` | Disenchant tables |
+
+- **Patch-day routine:**
+  1. Run `/go check` and `check_setup.bat`.
+  2. Update `## Interface:` in both `.toc` files and `ns.TOC_INTERFACE` in `Health.lua`.
+  3. Add the patch's economy changes to `History.lua`.
+  4. Run `tests/run_tests.sh`.
 
 ## For developers: tests
 `tests/run_tests.sh` builds a tiny Lua 5.4 host, runs the whole addon against a
