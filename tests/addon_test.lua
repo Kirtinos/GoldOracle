@@ -603,3 +603,19 @@ do
   NOW = saveNow
   print("priced-in check: ok (" .. r.text .. ")")
 end
+-- direction words: "now drops less often" is less, "now drops from X" alone is more
+do
+  local function dirOf(line)
+    local s = ns.ParseNotes(line, "t", NOW)[1]
+    return s and s.kind, s and s.dir, s and s.reason
+  end
+  local k, d, why = dirOf("Arcane Crystal now drops less often.")
+  assert(k == "drop" and d == 1, "less often should mean less supply, price up: " .. tostring(d) .. " " .. tostring(why))
+  k, d = dirOf("Arcane Crystal now drops more often.")
+  assert(k == "drop" and d == -1, "more often: price down")
+  k, d = dirOf("Arcane Crystal now drops from Thorium Veins.")
+  assert(k == "drop" and d == -1, "new drop source: price down")
+  k, d = dirOf("Arcane Crystal drop rate reduced.")
+  assert(k == "drop" and d == 1, "drop rate reduced: price up")
+  print("direction words check: ok")
+end

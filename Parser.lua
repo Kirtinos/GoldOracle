@@ -13,7 +13,11 @@ local KINDS = {   -- checked in this order; first match wins
   { kind = "avail",    words = { "removed", "no longer", "now available", "now sold", "added to" } },
   { kind = "farm",     words = { "respawn", "spawn rate", "hit harder", "damage", "experience" } },
 }
-local UP   = { "increas", "raised", "higher", "more ", "doubled", "improved", "now contain", "now drops", "added", "up from", "longer" }
+local UP   = { "increas", "raised", "higher", "more ", "doubled", "improved", "up from", "longer" }
+-- These say that something now drops or was added, not more or less of it. They only
+-- give the direction when no real more/less word is in the sentence
+-- ("now drops less often" is less).
+local WEAK_UP = { "now contain", "now drops", "added" }
 local DOWN = { "reduc", "decreas", "lower", "fewer", "less ", "halved", "down from", "cheaper", "removed", "no longer", "shorter", "nerf" }
 local SAME = { "unchanged", "remains", "still ", "stays", "not changed", "no change" }
 
@@ -192,6 +196,7 @@ function ns.ParseNotes(text, src, t)
       local ratio = (old and new and old > 0) and (new / old) or nil
       local wordDir = 0
       local up, down = firstPos(l, UP), firstPos(l, DOWN)
+      if not up and not down then up = firstPos(l, WEAK_UP) end
       if up and (not down or up < down) then wordDir = 1 elseif down then wordDir = -1 end
       local qdir = ratio and ((ratio > 1 and 1) or (ratio < 1 and -1) or 0) or wordDir
       local conf = ratio and 0.75 or 0.5
