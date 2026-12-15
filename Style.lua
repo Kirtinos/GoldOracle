@@ -577,6 +577,8 @@ function ns.Window(name, key, subtitle)
   title:SetPoint("LEFT", icon, "RIGHT", 8, 0); title:SetText("Gold" .. ns.C.text .. "Oracle|r")
   f.subtitle = ns.Text(hdr, "GoldOracleFont_Muted")
   f.subtitle:SetPoint("LEFT", title, "RIGHT", 10, -1); f.subtitle:SetText(subtitle or "")
+  f.subtitle:SetJustifyH("LEFT")
+  if f.subtitle.SetWordWrap then f.subtitle:SetWordWrap(false) end   -- too long: ends in "..."
 
   local close = ns.Button(hdr, "X", 26, 24, nil, "Close", "Escape also closes it.")
   close:SetPoint("RIGHT", -8, 0)
@@ -603,7 +605,13 @@ function ns.Window(name, key, subtitle)
         t:Hide()
       end
     end
+    -- The subtitle stops 12px before the first tab and hides when there is no room,
+    -- so it never runs under the tabs (bigger text sizes make the tabs wider).
+    f.subtitle:SetPoint("RIGHT", prev, "LEFT", -12, 0)
+    local l, r = tonumber(prev:GetLeft()), tonumber(title:GetRight())
+    if l and r then f.subtitle:SetShown(l - r - 22 >= 60) end
   end
+  f:HookScript("OnShow", function() C_Timer.After(0, f.layoutTabs) end)
   f.layoutTabs()
   if f.tabs[key] then f.tabs[key]:LockHighlight() end
 
