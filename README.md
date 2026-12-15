@@ -489,6 +489,44 @@ click it to copy the link to the post.
 - **Hover:** date and price under the cursor
 - **Right-click:** back to the normal view
 
+## Collecting prices while your PC is off (v0.17)
+
+Normally the companion only records prices while your PC is on, so hours it's off are
+missing. Instead, a job on your GitHub repository can collect them every hour, and your
+PC downloads what it missed whenever the companion runs. Snapshots are kept 10 days.
+
+It uses GitHub Actions: GitHub Free includes 2,000 minutes a month for private
+repositories; this job uses roughly 750-1,500 (about one to two minutes an hour).
+
+**Setup (once, about 10 minutes):**
+1. **Battle.net API client.** On https://develop.battle.net sign in, open *API Access*
+   and *Create Client*: any name, no redirect URL needed. Copy the **Client ID** and
+   **Client Secret**.
+2. **Put them on GitHub as secrets.** Your repository -> *Settings -> Secrets and
+   variables -> Actions -> New repository secret*: name `BNET_CLIENT_ID` with the ID,
+   then `BNET_CLIENT_SECRET` with the secret. Secrets can't be read back, not even by you.
+3. **Test it.** Repository -> *Actions* -> *Collect auction prices* -> *Run workflow*.
+   After a minute it should show a green tick and a `market-snapshot-...` file under
+   *Artifacts*. From then on it runs every hour by itself. (If you're not EU Horde PvP,
+   add repository *variables* `GO_REGION` and `GO_FACTION`.)
+4. **A read-only token for your PC.** github.com -> your picture -> *Settings ->
+   Developer settings -> Personal access tokens -> Fine-grained tokens -> Generate new
+   token*: name "GoldOracle cloud", *Only select repositories* -> GoldOracle,
+   *Permissions -> Actions: Read-only*. Copy it (starts with `github_pat_`).
+5. **Tell the companion.** In `config.ini` (`open_data_folder.bat`):
+   ```
+   [cloud]
+   enabled = on
+   repo = Kirtinos/GoldOracle
+   github_token = github_pat_...
+   ```
+6. Run `run_companion.bat` as usual. It prints "cloud: N new hourly snapshot(s) from
+   GitHub" and writes MarketData.lua as before.
+
+With `[cloud]` on, the PC doesn't ask Blizzard itself (that would count sales twice), so
+your PC's config.ini doesn't need the Battle.net keys. Treat the GitHub token like a
+password; it can only read this repository's job results.
+
 ## Past prices (v0.15)
 
 Blizzard only shows the auction house as it is right now, so your history normally starts

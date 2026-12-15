@@ -36,6 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import model as fmodel  # noqa: E402  (forecasting model, same folder)
 import common           # noqa: E402  (paths outside the addon folder)
 import history_import   # noqa: E402  (one-time import of the last month of prices)
+import cloud_sync       # noqa: E402  (hourly snapshots collected on GitHub)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # All history lives outside the AddOns folder, so addon updates never touch it.
@@ -74,9 +75,16 @@ def load_config(path):
         # one-time import of about a month of past prices (Data by Umbral Market)
         "history_import": g("advanced", "history_import", "on").lower() != "off",
         "ruleset": g("game", "ruleset", "pvp").lower(),
+        # prices collected every hour on GitHub, even while the PC is off (see the README)
+        "cloud": g("cloud", "enabled", "off").lower() in ("on", "yes", "true", "1"),
+        "cloud_repo": g("cloud", "repo", "Kirtinos/GoldOracle"),
+        "cloud_token": g("cloud", "github_token"),
     }
     cfg["namespace"] = cfg["namespace"].format(region=cfg["region"])
-    if not cfg["client_id"] or not cfg["client_secret"]:
+    if cfg["cloud"]:
+        if not cfg["cloud_token"]:
+            sys.exit("[cloud] is on but github_token is empty in config.ini. See the README.")
+    elif not cfg["client_id"] or not cfg["client_secret"]:
         sys.exit("client_id and client_secret are empty in config.ini. See the README for how to get them.")
     return cfg
 
@@ -460,11 +468,28 @@ def export(db, cfg, fac, neu, names, now, leads=()):
 
 # ---------------------------------------------------------------- main
 
+def run_cloud(db, cfg, keep_ids, now):
+    """Prices come from the hourly snapshots on GitHub instead of from Blizzard directly."""
+    added, fac, neu, names, leads = cloud_sync.sync(db, cfg, keep_ids)
+    cutoff = now - KEEP_DAYS * 86400
+    db.execute("DELETE FROM snap WHERE ts < ?", (cutoff,))
+    db.execute("DELETE FROM sold WHERE ts < ?", (cutoff,))
+    db.commit()
+    last = db.execute("SELECT MAX(ts) FROM cloud_seen").fetchone()[0]
+    age = f"newest from {time.strftime('%d %b %H:%M', time.localtime(last))}" if last else "none yet"
+    print(f"  cloud: {added} new hourly snapshot(s) from GitHub ({age})")
+    return fac, neu, names, leads
+
+
 def run_once(api, cfg, verbose):
-    rs, fac, neu, names = discover(api, cfg, verbose)
     db = open_db()
     keep_ids = interest_ids(cfg)
     now = int(time.time())
+    if cfg.get("cloud"):
+        fac, neu, names, leads = run_cloud(db, cfg, keep_ids, now)
+        finish(db, cfg, fac, neu, names, now, leads)
+        return
+    rs, fac, neu, names = discover(api, cfg, verbose)
     for house, label in ((fac, "faction"), (neu, "neutral")):
         if not house:
             continue
@@ -477,6 +502,11 @@ def run_once(api, cfg, verbose):
         note = "first snapshot, sales start next hour" if gap is None else f"~{sold} units sold since last run"
         print(f"  {label} house {names.get(house, house)}: {n} listings, {note}")
     leads = record_leads(api, cfg, db, now, keep_ids)
+    finish(db, cfg, fac, neu, names, now, leads)
+
+
+def finish(db, cfg, fac, neu, names, now, leads):
+    """Past-price import, MarketData.lua for the addon, backup of the saved data."""
     try:
         msg = history_import.update(db, cfg, now, force=cfg.get("force_history", False))
         cfg["force_history"] = False          # --import-history means once, even with --watch
@@ -505,7 +535,9 @@ def main():
     cfg["force_history"] = args.import_history
     if not os.path.isdir(cfg["addon_dir"]):
         sys.exit(f"addon_dir not found: {cfg['addon_dir']}")
-    api = Api(cfg)
+    api = None if cfg["cloud"] else Api(cfg)
+    if args.discover and cfg["cloud"]:
+        sys.exit("--discover talks to Blizzard directly; with [cloud] on, the GitHub workflow does that.")
     if args.discover:
         discover(api, cfg, verbose=True)
         return
