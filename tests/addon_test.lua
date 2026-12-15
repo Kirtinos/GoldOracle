@@ -448,3 +448,22 @@ do
   assert(ns.HistoryURL("2026-12-09 hotfix") == nil, "raid opening is not a hotfix post")
   print("hotfix links check: ok")
 end
+-- tooltip: only the verdict, full forecast with Shift
+do
+  local cb
+  TooltipDataProcessor.AddTooltipPostCall = function(_, fn) cb = fn end
+  ns.HookTooltip()
+  local lines = {}
+  local tt = { AddLine = function(_, t) lines[#lines + 1] = t end }
+  ns.db.watch[8846] = true
+  cb(tt, { id = 8846 })
+  assert(#lines == 2 and lines[2]:find("GoldOracle: ", 1, true), "tooltip should be one verdict line")
+  local plain = lines[2]:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+  assert(plain == "GoldOracle: BUY" or plain == "GoldOracle: SELL" or plain == "GoldOracle: HOLD", plain)
+  local oldShift = IsShiftKeyDown
+  IsShiftKeyDown = function() return true end
+  lines = {}; cb(tt, { id = 8846 })
+  assert(#lines > 2, "Shift should show the full forecast")
+  IsShiftKeyDown = oldShift
+  print("tooltip check: ok (" .. plain .. ")")
+end

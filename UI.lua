@@ -373,6 +373,11 @@ local function onTooltip(tt, data)
   if not tracked then return end
   local p = ns.Predict(id)
   tt:AddLine(" ")
+  -- Normally just the verdict. Hold Shift for the full forecast.
+  if not (IsShiftKeyDown and IsShiftKeyDown()) then
+    tt:AddLine("GoldOracle: " .. SIGNALS()[p.signal or "HOLD"], 1, 1, 1)
+    return
+  end
   tt:AddLine("GoldOracle: " .. ns.FormatForecast(p, false), 1, 1, 1, true)
   if p.low then
     tt:AddLine(string.format("  %s  |cffb0b5c0%dd range %s - %s|r", sigTag(p.signal), p.horizon, ns.Money(p.low), ns.Money(p.high)), 1, 1, 1)
