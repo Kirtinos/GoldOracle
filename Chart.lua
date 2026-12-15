@@ -49,6 +49,7 @@ function ns.Chart(parent)
   c.lines, c.usedLines = {}, 0
   c.marks, c.usedMarks = {}, 0
   c.labels, c.usedLabels = {}, 0
+  local tries, waiting = 0, false     -- redraw retries before the first layout
   c.plot = CreateFrame("Frame", nil, c)
   c.plot:SetPoint("TOPLEFT", 44, -22); c.plot:SetPoint("BOTTOMRIGHT", -10, 18)
   c.empty = ns.Text(c, "GoldOracleFont_Muted")
@@ -132,14 +133,14 @@ function ns.Chart(parent)
     if W < 50 or H < 30 then
       -- not laid out yet (first time the window opens): draw again next frame, a few
       -- times at most. A hidden chart is drawn by OnShow instead.
-      self.tries = (self.tries or 0) + 1
-      if not self.waiting and C_Timer and self.tries <= 5 and self:IsVisible() == true then
-        self.waiting = true
-        C_Timer.After(0, function() self.waiting = nil; if self.p == p then self:SetForecast(p) end end)
+      tries = tries + 1
+      if not waiting and C_Timer and tries <= 5 and self:IsVisible() == true then
+        waiting = true
+        C_Timer.After(0, function() waiting = false; if self.p == p then self:SetForecast(p) end end)
       end
       return
     end
-    self.tries = 0
+    tries = 0
     local now = ns.Now()
     local horizon = p.horizon or 7
     local back = max(7, 2 * horizon) * DAY
