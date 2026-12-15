@@ -10,7 +10,7 @@ local DEFAULTS = {
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.16.1"
+ns.VERSION = "0.16.2"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -439,6 +439,7 @@ function ns.CheckFiles()
     if f[1] == "FarmsData.lua" and type(ns.Farms) ~= "table" then gone = true; ns.Farms = {}; ns.FallbackPrice = ns.FallbackPrice or {} end
     if gone then missing[#missing + 1] = f[1] end
   end
+  if (ns.spareLoaded or 0) < 6 then missing[#missing + 1] = "Extra1-6.lua (spare files)" end
   if type(GoldOracle_PastPrices) ~= "table" then GoldOracle_PastPrices = { generated = 0, items = {} } end
   local gone = {}
   for _, m in ipairs(missing) do gone[m] = true end

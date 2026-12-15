@@ -831,3 +831,5 @@ do
   assert(#ns.CheckFiles() == 0, "all files present")
   print("missing files check: ok")
 end
+assert(ns.spareLoaded == 6 and #ns.CheckFiles() == 0, "spare files loaded")
+print("spare files check: ok")

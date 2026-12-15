@@ -143,10 +143,11 @@ age. Each item's forecast panel shows the changes that touched it.
 To update, close WoW, delete the old `GoldOracle` folder in AddOns, unzip the new one
 and start WoW. Nothing is lost, because none of your history lives in the addon folder:
 
-**Restart the game after updating, don't just `/reload`.** WoW only loads files that
-existed when the game started. When an update adds a file, a `/reload` leaves it out and
-those parts look empty or broken (your data is still safe on disk). GoldOracle tells you
-when this happens: "Update not finished: restart WoW".
+**From v0.16.2 on, unzip over the old folder and `/reload` is enough.** WoW only loads
+files that existed when the game started, so updates no longer add files: v0.16.2 added
+six spare files that later versions fill in. v0.16.2 itself is the last update that needs
+a full restart. If a /reload ever isn't enough, GoldOracle says so ("Update not finished:
+restart WoW"); your data is always safe on disk.
 
 | What | Where it's kept |
 |---|---|
