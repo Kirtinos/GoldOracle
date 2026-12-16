@@ -1284,11 +1284,50 @@ function ns.WindowBase(f, headerH)
   return hdr
 end
 
+-- Windows in front: a GoldOracle window you click (or open) comes to the front of everything,
+-- also of the game's own windows; click a game window (bags, auction house...) and it comes
+-- in front of GoldOracle again. Clicked windows sit in the HIGH layer, the others drop back to
+-- MEDIUM, where the game's windows are and raise themselves when clicked.
+local focusables = {}
+local STRATA_RANK = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8 }
+function ns.FocusWindow(f)
+  for w in pairs(focusables) do
+    if w ~= f and w:GetFrameStrata() == "HIGH" then w:SetFrameStrata("MEDIUM") end
+  end
+  if f then f:SetFrameStrata("HIGH"); f:Raise() end
+end
+local function unfocusAll()
+  for w in pairs(focusables) do if w:GetFrameStrata() == "HIGH" then w:SetFrameStrata("MEDIUM") end end
+end
+function ns.Focusable(f)
+  focusables[f] = true
+  f:SetFrameStrata("MEDIUM")
+  if f.SetToplevel then f:SetToplevel(true) end
+  f:HookScript("OnShow", function(self) ns.FocusWindow(self) end)
+  f:HookScript("OnMouseDown", function(self) ns.FocusWindow(self) end)
+  return f
+end
+-- Any click: on a GoldOracle window (also on its buttons and lists) brings that window to
+-- the front; anywhere else lets the other windows come forward.
+local clickWatch = CreateFrame("Frame")
+if pcall(clickWatch.RegisterEvent, clickWatch, "GLOBAL_MOUSE_DOWN") then
+  clickWatch:SetScript("OnEvent", function()
+    local top, rank
+    for w in pairs(focusables) do
+      if w:IsShown() and w:IsMouseOver() then
+        local r = (STRATA_RANK[w:GetFrameStrata()] or 0) * 10000 + (w:GetFrameLevel() or 0)
+        if not rank or r > rank then top, rank = w, r end
+      end
+    end
+    if top then ns.FocusWindow(top) else unfocusAll() end
+  end)
+end
+
 -- A movable dialog (Settings, Sniper settings, Event calendar, Paste notes...).
 function ns.DialogFrame(name, w, h, title, strata)
   local f = CreateFrame("Frame", name, UIParent)
   f:SetSize(w, h); f:SetPoint("CENTER")
-  f:SetFrameStrata(strata or "FULLSCREEN_DIALOG")
+  ns.Focusable(f)                -- (strata is kept for old callers; the focus system decides)
   f:SetClampedToScreen(true)
   f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart", f.StartMoving); f:SetScript("OnDragStop", f.StopMovingOrSizing)
@@ -1320,7 +1359,7 @@ end
 function ns.Window(name, key, subtitle)
   local f = CreateFrame("Frame", name, UIParent)
   f:SetSize(ns.WIN_W, ns.WIN_H)
-  f:SetFrameStrata("DIALOG")
+  ns.Focusable(f)
   f:SetClampedToScreen(true)
   f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart", f.StartMoving)

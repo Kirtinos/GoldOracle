@@ -890,7 +890,7 @@ local function sideRow(parent)
 end
 
 local function buildWindow()
-  win = ns.DialogFrame("GoldOracleChart", 900, 610, "", "FULLSCREEN")   -- above the main window (DIALOG)
+  win = ns.DialogFrame("GoldOracleChart", 900, 610, "")   -- opens in front (see ns.Focusable)
   win:SetResizable(true)
   if win.SetResizeBounds then win:SetResizeBounds(780, 520, 1400, 900) elseif win.SetMinResize then win:SetMinResize(780, 520) end
   local hdr = win.hdr
@@ -1163,7 +1163,7 @@ function ns.ShowChart(p, keepView)
 
   -- chart
   win.p = p
-  win:Show()
+  win:Show(); ns.FocusWindow(win)          -- a new item also brings the chart to the front
   if win.Raise then win:Raise() end
   win.chart:SetForecast(p, keepView)
   if not keepView then win.range:Select(nil) end
