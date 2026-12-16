@@ -1,0 +1,11 @@
+# CurseForge package: the addon only. The companion (Python tools, the .bat and the .exe) is
+# a separate download from GitHub: CurseForge doesn't allow runnable files in addons, and its
+# app replaces the whole addon folder on every update.
+package-as: GoldOracle
+
+ignore:
+  - tools
+  - tests
+  - .github
+  - .gitignore
+  - CONTRIBUTING.md

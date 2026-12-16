@@ -1,0 +1,25 @@
+# Publishes the addon on CurseForge when you push a version tag (e.g. git tag v0.19.2).
+# Needs: the project ID in both .toc files (## X-Curse-Project-ID) and a repository secret
+# CF_API_KEY (CurseForge API token). Without the secret it only builds the zip.
+name: CurseForge release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      CF_API_KEY: ${{ secrets.CF_API_KEY }}
+      GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: BigWigsMods/packager@v2
