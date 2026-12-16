@@ -682,7 +682,7 @@ function ns.RefreshLedgerUI()
     local rows, total, n = invItems(who)
     invList:SetItems(rows, "No bags or banks recorded yet. Open your bags, and your bank once, on each character.")
     invNote:SetText(string.format("%s%d items%s|r", C.muted, n, who and (" · " .. who .. " only (net worth card)") or " · all characters"))
-    -- the total, bottom right of the window, a quarter bigger than the body text
+    -- the total, under the list just above the chart, a quarter bigger than the body text
     local file, size, flags = GoldOracleFont_Body:GetFont()
     if file then invTotal:SetFont(file, math.floor((size or 14) * 1.25 + 0.5), flags or "") end
     invTotal:SetText(C.muted .. "Inventory worth  |r" .. C.accent .. ns.Money(total) .. "|r")
@@ -710,8 +710,7 @@ function ns.RefreshLedgerUI()
   local n7 = #ns.MoneyTransactions(ns.Now() - 7 * 86400)
   win.footer:Set({ { dot = "good", text = n7 .. " gold changes recorded this week" },
     { dot = "accent", text = ns.db.money.lastBackup and ("Backup: " .. date("%a %H:%M", ns.db.money.lastBackup)) or "Backups by the companion" } },
-    view == "inv" and "" or HINTS[view])
-  invTotal:SetShown(view == "inv")
+    HINTS[view])
 end
 
 -- for tests and slash commands
@@ -782,9 +781,9 @@ function ns.ToggleLedger()
     local inv = CreateFrame("Frame", nil, win)
     inv:SetPoint("TOPLEFT", 12, y); inv:SetSize(W - 24, h)
     invNote = ns.Text(inv, "GoldOracleFont_Body"); invNote:SetPoint("TOPLEFT", 4, -2); invNote:SetJustifyH("LEFT")
-    invTotal = ns.Text(win.footer, "GoldOracleFont_Body", "OVERLAY")
-    invTotal:SetPoint("RIGHT", win.footer, "RIGHT", -14, 1); invTotal:SetJustifyH("RIGHT"); invTotal:Hide()
-    invList = ns.RowList(inv, 0, -24, W - 24, { rows = math.max(3, rows - 1), icon = true, cols = {
+    invTotal = ns.Text(inv, "GoldOracleFont_Body", "OVERLAY")
+    invTotal:SetPoint("BOTTOMRIGHT", inv, "BOTTOMRIGHT", -6, 0); invTotal:SetJustifyH("RIGHT")
+    invList = ns.RowList(inv, 0, -24, W - 24, { rows = math.max(3, rows - 2), icon = true, cols = {
       { key = "name", label = "Item", w = 196 }, { key = "where", label = "Where", w = 214 },
       { key = "qty", label = "Qty", w = 46, justify = "RIGHT" }, { key = "each", label = "Each", w = 88, justify = "RIGHT" },
       { key = "value", label = "Value", w = 98, justify = "RIGHT" }, { key = "share", label = "", w = 70, padL = 10 },
