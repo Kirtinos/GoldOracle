@@ -127,26 +127,16 @@ def draw_text(canvas, p, ox, oy):
     d = ImageDraw.Draw(canvas)
     for i, line in enumerate(lines):
         segs = segments(line, base)
-        def tsize(parts):
-            v = float(parts[2] if len(parts) > 2 else (parts[1] if len(parts) > 1 else 0) or 0)
-            return v if v > 0 else p["s"] * 0.95          # 0 = the line's height, like the game
-
         def seglen(t):
             if t.startswith("\x00"):
                 parts = t[1:].split(":")
-                return tsize(parts) * S + 2 * S
+                return float(parts[2] if len(parts) > 2 else parts[1]) * S + 2 * S
             return f.getlength(t)
         total = sum(seglen(t) for t, _ in segs)
         if p["fixedw"] and total > w + 2:
             # truncate like the game does without word wrap
             keep, acc = [], 0
             for t, c in segs:
-                if t.startswith("\x00"):
-                    cw = seglen(t)
-                    if acc + cw > w - f.getlength("..."):
-                        break
-                    keep.append((t, c)); acc += cw
-                    continue
                 for ch in t:
                     cw = f.getlength(ch)
                     if acc + cw > w - f.getlength("..."):
@@ -156,7 +146,7 @@ def draw_text(canvas, p, ox, oy):
                     continue
                 break
             segs = [(ch, c) for ch, c in keep] + [("...", base)]
-            total = sum(seglen(t) for t, _ in segs)
+            total = sum(f.getlength(t) for t, _ in segs)
         if p["jh"] == "RIGHT" and p["fixedw"]:
             x = x0 + w - total
         elif p["jh"] == "CENTER" and p["fixedw"]:
@@ -167,14 +157,9 @@ def draw_text(canvas, p, ox, oy):
         for t, c in segs:
             if t.startswith("\x00"):
                 parts = t[1:].split(":")
-                sz = int(tsize(parts) * S)
+                sz = int(float(parts[1]) * S)
                 src = media(parts[0])
-                coin = {"Gold": (255, 205, 60), "Silver": (205, 210, 222), "Copper": (214, 128, 64)}
-                kind = next((k for k in coin if f"UI-{k}Icon" in parts[0]), None)
-                if src is None and kind:                 # stand-in for the game's coin icons
-                    cy = y + (p["s"] * S - sz) / 2 + p["s"] * S * 0.15
-                    d.ellipse((x + S, cy, x + S + sz, cy + sz), fill=coin[kind] + (255,), outline=(60, 40, 10, 255), width=max(1, S))
-                elif src is not None:
+                if src is not None:
                     im = src
                     tc = parts[7:11] if len(parts) >= 11 else None
                     if tc and int(tc[2]) > int(tc[3]):

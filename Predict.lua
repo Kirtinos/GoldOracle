@@ -358,28 +358,13 @@ function ns.CheckSignalFlips()
   if #flips > 5 then ns.Print(string.format("...and %d more signal changes. /go", #flips - 5)) end
 end
 
--- Money with the game's coin icons: 12[g] 34[s], 5[s] 20[c], 80[c]. The digits keep the
--- colour around them (green profit stays green). ns.MoneyPlain is the "12g 34s" text, for
--- places that can't show icons.
-local ICON = { g = "|TInterface\\MoneyFrame\\UI-GoldIcon:13:13:1:0|t", s = "|TInterface\\MoneyFrame\\UI-SilverIcon:13:13:1:0|t",
-  c = "|TInterface\\MoneyFrame\\UI-CopperIcon:13:13:1:0|t" }
-function ns.MoneyPlain(c)
+function ns.Money(c)
   if not c then return "?" end
   c = floor(c + 0.5)
   local g, s, cc = floor(c / 10000), floor(c / 100) % 100, c % 100
   if g > 0 then return string.format("%dg %02ds", g, s) end
   if s > 0 then return string.format("%ds %02dc", s, cc) end
   return string.format("%dc", cc)
-end
-function ns.Money(c)
-  if not c then return "?" end
-  if ns.db and ns.db.opts and ns.db.opts.coinIcons == false then return ns.MoneyPlain(c) end
-  c = floor(c + 0.5)
-  local g, s, cc = floor(c / 10000), floor(c / 100) % 100, c % 100
-  if g >= 1000 then return g .. ICON.g end                 -- big sums: whole gold is enough
-  if g > 0 then return g .. ICON.g .. " " .. s .. ICON.s end
-  if s > 0 then return s .. ICON.s .. " " .. cc .. ICON.c end
-  return cc .. ICON.c
 end
 
 -- Forecasts are cached for a few seconds: tooltips refresh several times a second and the
