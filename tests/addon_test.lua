@@ -510,7 +510,7 @@ do
   local savedP = ns.db.prices[8846]
   ns.db.prices[8846] = { { ns.Now() - 5 * 3600 - 60, 7000 } }; ns.ForgetPrediction(8846)
   cb(tt, { id = 8846 })
-  assert(lines[#lines - 1]:find("Latest: |r|cffffffff5h", 1, true), "age: " .. lines[#lines - 1])
+  assert(lines[#lines - 1]:find("Latest:|r |cff5cff8a5h", 1, true), "age: " .. lines[#lines - 1])
   local function plainOf(l) return (l:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
   -- price lines first: Auction: ..., (Last 24h: ... sold), Latest: 5h; then the verdict
   assert(plainOf(lines[2]):find("^Auction: "), "no auction price line: " .. tostring(lines[2]))
@@ -530,8 +530,10 @@ do
   lines = {}; cb(tt, { id = 3825 })
   local got = {}
   for _, l in ipairs(lines) do got[#got + 1] = (l:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
-  assert(got[2] == "Auction: " .. ns.Money(1150) and got[3] == "Last 24h: 4 sold" and got[4] == "Latest: 3d" and #got == 4,
+  local function noIcons(x) return (x:gsub("|T.-|t", "")) end
+  assert(noIcons(got[2]) == "Auction: 11 50" and got[3] == "Last 24h: 4 sold" and got[4] == "Latest: 3d" and #got == 4,
     table.concat(got, " / "))
+  assert(lines[2]:find("UI-SilverIcon", 1, true) and lines[2]:find("UI-CopperIcon", 1, true), "coin icons")
   ns.market = saveM
   print("tooltip check: ok (" .. plain .. ")")
 end

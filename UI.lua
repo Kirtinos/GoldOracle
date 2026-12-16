@@ -641,6 +641,18 @@ end
 
 -- Auction price, sold in the last 24 hours and how old the newest price is:
 -- the newest of your own scans and the companion's market data.
+-- Money with the game's coin icons, each part in its coin's colour: 12[g] 34[s] 56[c].
+local COIN = "|TInterface\\MoneyFrame\\UI-%sIcon:0:0:2:0|t"
+function ns.CoinText(copper)
+  copper = math.floor((copper or 0) + 0.5)
+  local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
+  local parts = {}
+  if g > 0 then parts[#parts + 1] = "|cffffd24a" .. g .. "|r" .. COIN:format("Gold") end
+  if g > 0 or s > 0 then parts[#parts + 1] = "|cffd8dde6" .. s .. "|r" .. COIN:format("Silver") end
+  if g < 10 then parts[#parts + 1] = "|cfff0a060" .. c .. "|r" .. COIN:format("Copper") end
+  return table.concat(parts, " ")
+end
+
 function ns.TooltipPriceLines(id)
   local price, t = ns.CurrentPrice(id)
   local m = ns.market and ns.market.items and ns.market.items[id]
@@ -652,12 +664,41 @@ function ns.TooltipPriceLines(id)
   local at = ns.market and ns.market.allTs
   if a and at and (not t or at > t) then price, t = a[1], at; s24 = s24 or a[3] end
   if not price then return nil end
-  local A, W = ns.C.accent, "|cffffffff"
-  local out = { A .. "Auction: |r" .. W .. ns.Money(price) .. "|r" }
-  if s24 then out[#out + 1] = A .. "Last 24h: |r" .. W .. s24 .. " sold|r" end
-  out[#out + 1] = A .. "Latest: |r" .. W .. ago(t) .. "|r"
+  local L = "|cffffd100"                                   -- labels: the game's tooltip yellow
+  local out = { L .. "Auction:|r " .. ns.CoinText(price) }
+  if s24 then
+    local n = math.floor(s24 + 0.5)
+    out[#out + 1] = L .. "Last 24h:|r " .. (n > 0 and "|cff5cff8a" or "|cff9a9a9a") .. n .. " sold|r"
+  end
+  local age = ns.Now() - t
+  local ac = age < 6 * 3600 and "|cff5cff8a" or (age < 48 * 3600 and "|cffffe066" or "|cffff8a6b")
+  out[#out + 1] = L .. "Latest:|r " .. ac .. ago(t) .. "|r"
   return out
 end
+
+-- Bold (outlined) text for our lines; tooltip lines are reused, so put the font back after.
+local boldFont
+local function boldLine(tt)
+  local name = tt.GetName and tt:GetName()
+  local fs = name and _G[name .. "TextLeft" .. tt:NumLines()]
+  if not fs or not fs.GetFont then return end
+  local file, size = fs:GetFont()
+  if not file then return end
+  fs:SetFont(file, size, "OUTLINE")
+  tt.goBold = tt.goBold or {}
+  tt.goBold[#tt.goBold + 1] = fs
+  if not tt.goBoldHooked and tt.HookScript then
+    tt.goBoldHooked = true
+    tt:HookScript("OnTooltipCleared", function(self)
+      for _, f in ipairs(self.goBold or {}) do
+        local fl, sz = f:GetFont()
+        if fl then f:SetFont(fl, sz, "") end
+      end
+      self.goBold = {}
+    end)
+  end
+end
+ns.BoldTooltipLine = boldLine
 
 local function onTooltip(tt, data)
   if not ns.db or not ns.db.opts.tooltip then return end
@@ -670,7 +711,7 @@ local function onTooltip(tt, data)
   end
   if not tracked and not priceLines then return end
   tt:AddLine(" ")
-  for _, l in ipairs(priceLines or {}) do tt:AddLine(l, 1, 1, 1) end
+  for _, l in ipairs(priceLines or {}) do tt:AddLine(l, 1, 1, 1); pcall(boldLine, tt) end
   if not tracked then return end
   local p = ns.Predict(id)
   -- Normally just the verdict. Hold Shift for the full forecast.
