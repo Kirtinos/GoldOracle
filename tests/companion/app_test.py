@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 for name in ("tkinter", "tkinter.ttk", "tkinter.scrolledtext"):
     sys.modules.setdefault(name, types.ModuleType(name))
 sys.modules["tkinter.scrolledtext"].ScrolledText = object
+sys.modules["tkinter"].filedialog = types.ModuleType("filedialog")
 import companion_app as app  # noqa: E402
 
 calls = []
@@ -49,4 +50,28 @@ with open(os.path.join(tmp, "MarketData.lua"), "w", encoding="utf-8") as fh:
 gen, items = app.market_status(tmp)
 assert gen == 1797442313 and items == 2, (gen, items)
 assert app.market_status(os.path.join(tmp, "nope")) == (None, 0)
+# shared mode: download the three files into the addon folder; a bad market file is refused
+addon = os.path.join(tmp, "GoldOracle")
+os.makedirs(addon)
+open(os.path.join(addon, "GoldOracle.toc"), "w").close()
+assert app._is_addon_dir(addon)
+got = []
+def fetch(u):
+    got.append(u)
+    return b"GoldOracle_Market = { generated = 1 }" if u.endswith("MarketData.lua") else b"-- data"
+q = queue.Queue()
+app.run_shared(q, addon, url="https://example.invalid/", fetch=fetch)
+ev = []
+while not q.empty():
+    ev.append(q.get())
+assert ev[-1] == ("done", True), ev
+assert sorted(os.path.basename(u) for u in got) == sorted(app.SHARED_FILES)
+assert open(os.path.join(addon, "MarketData.lua"), "rb").read().startswith(b"GoldOracle_Market")
+q = queue.Queue()
+app.run_shared(q, addon, url="https://example.invalid/", fetch=lambda u: b"<html>error</html>")
+ev = []
+while not q.empty():
+    ev.append(q.get())
+assert ev[-1] == ("done", False)
+assert open(os.path.join(addon, "MarketData.lua"), "rb").read().startswith(b"GoldOracle_Market"), "good file was replaced"
 print("companion app test: ok")

@@ -5,6 +5,9 @@ also runs as a plain script: python companion_app.py
 
 Put the exe in the addon's tools folder (next to fetch_auctions.py) and run it. Settings stay in
 %LOCALAPPDATA%\\GoldOracle\\config.ini, exactly as with run_companion.bat.
+
+Shared mode (friends): without a config.ini, nothing to set up. The app finds the WoW folder and
+downloads the files GitHub builds every hour (tools/cloud_publish.py) from the "data" release.
 """
 import configparser
 import contextlib
@@ -16,7 +19,8 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import ttk
+import urllib.request
+from tkinter import filedialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -24,6 +28,9 @@ import common  # noqa: E402
 
 APP = "GoldOracle Companion"
 INTERVAL_MIN = 60
+SHARED_URL = "https://github.com/Kirtinos/GoldOracle/releases/download/data/"
+SHARED_FILES = ("MarketData.lua", "NewsData.lua", "PastPrices.lua")
+SHARED_INI = os.path.join(common.DATA_DIR, "shared.ini")
 
 # Noir colours (the addon's near-black-and-gold theme)
 BG, CARD, CARD_LINE = "#18120b", "#0d0a06", "#3b2f1c"
@@ -76,6 +83,69 @@ def run_steps(q, again=False):
         finally:
             sys.argv = saved
             writer.flush()
+    q.put(("done", ok))
+
+
+# Shared mode -------------------------------------------------------------------------------
+def shared_mode():
+    """No config.ini: a friend's PC. Prices come ready-made from the shared release."""
+    return not os.path.exists(common.CONFIG) and not os.path.exists(common.LEGACY_CONFIG)
+
+
+def _is_addon_dir(p):
+    return bool(p) and os.path.isfile(os.path.join(p, "GoldOracle.toc"))
+
+
+def find_addon_dir():
+    """The GoldOracle addon folder: saved choice, next to this program, or the usual WoW places."""
+    cp = configparser.ConfigParser()
+    cp.read(SHARED_INI, encoding="utf-8")
+    saved = cp.get("shared", "addon_dir", fallback="").strip()
+    if _is_addon_dir(saved):
+        return saved
+    near = os.path.dirname(common.HERE)                      # exe in ...\GoldOracle\tools
+    if _is_addon_dir(near):
+        return near
+    tail = os.path.join("World of Warcraft", "_forever_", "Interface", "AddOns", "GoldOracle")
+    for drive in "CDEFGH":
+        for mid in ("", "Program Files (x86)", "Program Files", "Games", "Blizzard"):
+            p = os.path.join(f"{drive}:\\", mid, tail)
+            if _is_addon_dir(p):
+                return p
+    return None
+
+
+def save_addon_dir(path):
+    common.ensure_data_dir()
+    cp = configparser.ConfigParser()
+    cp["shared"] = {"addon_dir": path}
+    with open(SHARED_INI, "w", encoding="utf-8") as fh:
+        cp.write(fh)
+
+
+def run_shared(q, addon_dir, url=SHARED_URL, fetch=None):
+    """Download the shared files into the addon folder (each replaced only once it's complete)."""
+    fetch = fetch or (lambda u: urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": APP}), timeout=60).read())
+    ok = True
+    q.put(("step", "Shared data"))
+    for name in SHARED_FILES:
+        try:
+            data = fetch(url + name)
+            if name == "MarketData.lua" and b"GoldOracle_Market" not in data[:400]:
+                raise ValueError("not a market data file")
+            tmp = os.path.join(addon_dir, name + ".tmp")
+            with open(tmp, "wb") as fh:
+                fh.write(data)
+            os.replace(tmp, os.path.join(addon_dir, name))
+            q.put(("log", f"{name}: {len(data) // 1024} KB"))
+        except Exception as e:
+            ok = False
+            q.put(("log", f"{name} failed: {e}"))
+    try:
+        if common.backup_saved_variables(addon_dir, ""):
+            q.put(("log", "Saved data backed up to " + os.path.join(common.DATA_DIR, "backups")))
+    except OSError:
+        pass
     q.put(("done", ok))
 
 
@@ -141,6 +211,8 @@ class App:
         self.running = False
         self.next_run = time.time() + (3600 if demo else 2)     # first update right after opening
         self.last_ok, self.last_run = None, None
+        self.shared = shared_mode() and not demo
+        self.addon_dir = find_addon_dir() if self.shared else None
         root.title(APP)
         root.configure(bg=BG)
         root.geometry("820x600+10+10" if demo else "820x600")
@@ -195,9 +267,13 @@ class App:
         bar.pack(fill="x", padx=18, pady=12)
         self.b_now = self._button(bar, "Update now", self.update_now, primary=True)
         self.b_now.pack(side="left")
-        self._button(bar, "Settings", self.open_settings).pack(side="left", padx=(8, 0))
-        self._button(bar, "Data folder", self.open_data).pack(side="left", padx=(8, 0))
-        self._button(bar, "Past prices again", lambda: self.update_now(again=True)).pack(side="left", padx=(8, 0))
+        if self.shared:
+            self._button(bar, "WoW folder…", self.choose_folder).pack(side="left", padx=(8, 0))
+            self._button(bar, "Data folder", self.open_data).pack(side="left", padx=(8, 0))
+        else:
+            self._button(bar, "Settings", self.open_settings).pack(side="left", padx=(8, 0))
+            self._button(bar, "Data folder", self.open_data).pack(side="left", padx=(8, 0))
+            self._button(bar, "Past prices again", lambda: self.update_now(again=True)).pack(side="left", padx=(8, 0))
         self.startup = tk.BooleanVar(value=os.path.exists(startup_file()))
         tk.Checkbutton(bar, text="Start with Windows", variable=self.startup, command=self.toggle_startup,
                        bg=BG, fg=TEXT, selectcolor=CARD, activebackground=BG, activeforeground=TEXT,
@@ -238,10 +314,34 @@ class App:
     def update_now(self, again=False):
         if self.running:
             return
+        if self.shared and not self.addon_dir:
+            self.write("GoldOracle's folder wasn't found. Click 'WoW folder…' and pick the World of Warcraft folder.", "bad")
+            self.next_run = time.time() + INTERVAL_MIN * 60
+            return
         self.running = True
         self.b_now.configure(text="Updating…", state="disabled")
         self.write("Update started", "step")
-        threading.Thread(target=run_steps, args=(self.q, again), daemon=True).start()
+        if self.shared:
+            threading.Thread(target=run_shared, args=(self.q, self.addon_dir), daemon=True).start()
+        else:
+            threading.Thread(target=run_steps, args=(self.q, again), daemon=True).start()
+
+    def choose_folder(self):
+        p = filedialog.askdirectory(title="Pick your World of Warcraft folder (or the GoldOracle addon folder)")
+        if not p:
+            return
+        p = os.path.normpath(p)
+        for cand in (p, os.path.join(p, "_forever_", "Interface", "AddOns", "GoldOracle"),
+                     os.path.join(p, "Interface", "AddOns", "GoldOracle"), os.path.join(p, "AddOns", "GoldOracle"),
+                     os.path.join(p, "GoldOracle")):
+            if _is_addon_dir(cand):
+                self.addon_dir = cand
+                save_addon_dir(cand)
+                self.write("Using " + cand, "good")
+                self.refresh_cards()
+                self.update_now()
+                return
+        self.write("No GoldOracle addon in that folder. Install the addon first, then pick the WoW folder.", "bad")
 
     def open_settings(self):
         common.ensure_data_dir()
@@ -267,11 +367,17 @@ class App:
     # state
     def refresh_cards(self):
         cfg = read_config()
+        if self.shared:
+            cfg = {"addon_dir": self.addon_dir, "cloud": True}
         gen, items = market_status(cfg["addon_dir"]) if not self.demo else (time.time() - 12 * 60, 221)
         self.v_market.configure(text=f"{items} items" if gen else "none yet")
         self.s_market.configure(text=f"written {ago(gen)}" if gen else "press Update now")
-        self.v_mode.configure(text="GitHub" if (cfg["cloud"] or self.demo) else "Blizzard")
-        self.s_mode.configure(text="hourly, even with the PC off" if (cfg["cloud"] or self.demo) else "while this window is open")
+        if self.shared:
+            self.v_mode.configure(text="Shared")
+            self.s_mode.configure(text="ready-made, no keys needed" if self.addon_dir else "pick your WoW folder")
+        else:
+            self.v_mode.configure(text="GitHub" if (cfg["cloud"] or self.demo) else "Blizzard")
+            self.s_mode.configure(text="hourly, even with the PC off" if (cfg["cloud"] or self.demo) else "while this window is open")
         if self.last_run:
             self.v_last.configure(text=time.strftime("%H:%M", time.localtime(self.last_run)),
                                   fg=GOOD if self.last_ok else BAD)

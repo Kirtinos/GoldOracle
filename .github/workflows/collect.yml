@@ -4,6 +4,8 @@
 # GO_FACTION_HOUSE_ID, GO_NEUTRAL_HOUSE_ID, GO_LEAD_MARKETS (us:pvp:horde).
 # Your PC's companion downloads the snapshots (tools/cloud_sync.py). Snapshots are kept
 # 10 days, so the PC can be off that long without losing anything.
+# It also builds the addon's data files (tools/cloud_publish.py) and publishes them on the
+# "data" release, for friends' companions: no keys, no token, no settings needed.
 name: Collect auction prices
 
 on:
@@ -12,7 +14,7 @@ on:
   workflow_dispatch:            # "Run workflow" button for a test run
 
 permissions:
-  contents: read
+  contents: write          # to publish the shared data files on the "data" release
   actions: read
 
 concurrency:
@@ -22,7 +24,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,6 +55,39 @@ jobs:
         with:
           path: cloud_state.sqlite
           key: state-${{ github.run_id }}
+      - name: Restore the shared data's price history
+        uses: actions/cache/restore@v4
+        with:
+          path: hist
+          key: hist-${{ github.run_id }}
+          restore-keys: hist-
+      - name: Last published files (news keeps adding to them)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out
+          gh release download data --repo "$GITHUB_REPOSITORY" --dir out --pattern "*.lua" --clobber || true
+      - name: Build the shared data files
+        env:
+          GO_REGION: ${{ vars.GO_REGION }}
+          GO_FACTION: ${{ vars.GO_FACTION }}
+        run: python3 tools/cloud_publish.py --history hist --snapshot snapshot.json.gz --out out --repo .
+        continue-on-error: true
+      - name: Keep the price history for the next run
+        uses: actions/cache/save@v4
+        with:
+          path: hist
+          key: hist-${{ github.run_id }}
+      - name: Publish the shared data files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls out/MarketData.lua >/dev/null 2>&1 || { echo "nothing to publish"; exit 0; }
+          gh release view data --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create data --repo "$GITHUB_REPOSITORY" --title "GoldOracle shared data" \
+              --notes "Updated every hour. GoldOracleCompanion.exe downloads these for you; no keys needed."
+          gh release upload data out/MarketData.lua out/NewsData.lua out/PastPrices.lua --repo "$GITHUB_REPOSITORY" --clobber
+        continue-on-error: true
       - name: Upload the snapshot
         uses: actions/upload-artifact@v4
         with:

@@ -56,6 +56,19 @@ On top of that it uses:
 
 A signal's weight halves every 10 days. Use `/go explain <item>` to see the reasons.
 
+## For friends: no keys, no setup
+
+Your GitHub workflow builds the addon's data files every hour and publishes them on the
+repository's **data** release. A friend's companion just downloads them. This needs the
+repository to be public, and works for players on the same auction house as you.
+
+Send your friends this (from **Releases → GoldOracle Companion**):
+
+1. Download `GoldOracle.zip` and unpack it into `World of Warcraft\_forever_\Interface\AddOns`, so there's an `AddOns\GoldOracle` folder. Restart the game once.
+2. Download `GoldOracleCompanion.exe`, put it in `AddOns\GoldOracle\tools`, and run it. If Windows warns, click **More info → Run anyway**.
+3. That's all. Without a `config.ini` the app is in **Shared** mode: it downloads fresh prices, news and past prices every hour. If it can't find the WoW folder, click **WoW folder…** and pick it.
+4. In game, `/reload` to load new prices. Tick **Start with Windows** to keep it running.
+
 ## Companion app (v0.19.2)
 
 `GoldOracleCompanion.exe` does the same as `run_companion.bat`, in a window instead of a console:

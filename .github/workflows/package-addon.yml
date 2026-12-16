@@ -1,0 +1,33 @@
+# Packages the addon as GoldOracle.zip (a GoldOracle folder, ready for Interface\AddOns) and
+# publishes it on the "companion" release next to GoldOracleCompanion.exe, for friends.
+name: Package addon
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Zip
+        run: |
+          mkdir -p pkg/GoldOracle
+          git ls-files | grep -vE '^(tests/|\.github/|\.gitignore$)' | while read -r f; do
+            mkdir -p "pkg/GoldOracle/$(dirname "$f")"; cp "$f" "pkg/GoldOracle/$f"
+          done
+          (cd pkg && zip -qr ../GoldOracle.zip GoldOracle)
+          ls -l GoldOracle.zip
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view companion >/dev/null 2>&1 || \
+            gh release create companion --title "GoldOracle Companion" --notes "GoldOracle.zip: the addon. GoldOracleCompanion.exe: keeps its prices up to date."
+          gh release upload companion GoldOracle.zip --clobber
