@@ -85,6 +85,12 @@ def store(db, snap, keep_ids):
     db.executemany("INSERT INTO snap VALUES (?,?,?,?,?,?,?)", [
         (ts, h, i, mn, mk, q, n) for h, i, mn, mk, q, n in snap.get("snap", [])
         if i in keep_ids or (h, i) in sold_items])
+    by_house = {}
+    for h, i, mn, mk, q, n in snap.get("snap", []):
+        by_house.setdefault(h, []).append((i, mn, q))
+    import fetch_auctions as fa      # here: fetch_auctions imports this module
+    for h, rows in by_house.items():
+        fa.store_latest(db, h, rows, ts)
     facs = snap.get("facs") or ([snap["fac"]] if snap.get("fac") else [])
     neus = snap.get("neus") or ([snap["neu"]] if snap.get("neu") else [])
     for house in facs + neus:

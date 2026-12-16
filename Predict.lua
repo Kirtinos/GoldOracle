@@ -126,7 +126,7 @@ local function ownSigma(h, days)
   return math.min(0.8, math.sqrt(var / (#logs - 1)) * math.sqrt(days))
 end
 
-function ns.Predict(id, horizon)
+local function predict(id, horizon)
   local H = horizon or (ns.db.opts and ns.db.opts.horizon) or 7
   local rs = RULE_SCALE[H] or 1
   local now = ns.Now()
@@ -365,4 +365,20 @@ function ns.Money(c)
   if g > 0 then return string.format("%dg %02ds", g, s) end
   if s > 0 then return string.format("%ds %02dc", s, cc) end
   return string.format("%dc", cc)
+end
+
+-- Forecasts are cached for a few seconds: tooltips refresh several times a second and the
+-- Forecast list, sorting and search would otherwise redo every item each time. A new
+-- price for an item (RecordPrice) or new market data drops its cached forecast at once.
+ns.PRED_TTL = 3          -- seconds (the tests set 0: they change prices directly)
+local lastSig
+function ns.Predict(id, horizon)
+  local H = horizon or (ns.db.opts and ns.db.opts.horizon) or 7
+  -- new or removed news signals or events change forecasts: start afresh when they do
+  local sig = #ns.db.signals .. ":" .. #(ns.db.events or {}) .. ":" .. tostring(ns.db.marketGenerated)
+  if sig ~= lastSig then lastSig = sig; ns.ClearCache() end
+  return ns.Cached("pred" .. tostring(id) .. ":" .. H, ns.PRED_TTL, predict, id, H)
+end
+function ns.ForgetPrediction(id)
+  for _, h in ipairs({ 1, 3, 7, 14 }) do ns.ClearCache("pred" .. tostring(id) .. ":" .. h) end
 end

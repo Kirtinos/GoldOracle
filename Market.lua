@@ -2,11 +2,16 @@
 -- data for your faction house and Blackwater), plus sell-through figures.
 local _, ns = ...
 
-local function insertSample(h, t, p)
+-- q: how many were listed (market data from v0.19.1 on); added to a sample that lacks it.
+local function insertSample(h, t, p, q)
+  if q and q <= 0 then q = nil end
   for _, smp in ipairs(h) do
-    if math.abs(smp[1] - t) < 1800 then return false end   -- already have a price for that half hour
+    if math.abs(smp[1] - t) < 1800 then                    -- already have a price for that half hour
+      if q and not smp[3] then smp[3] = q end
+      return false
+    end
   end
-  h[#h + 1] = { t, p }
+  h[#h + 1] = q and { t, p, q } or { t, p }
   return true
 end
 
@@ -24,15 +29,16 @@ function ns.LoadMarket()
       local h = db.prices[id] or {}
       db.prices[id] = h
       for _, pt in ipairs(f.hist or {}) do
-        if insertSample(h, pt[1], pt[2]) then added = added + 1 end
+        if insertSample(h, pt[1], pt[2], pt[3]) then added = added + 1 end
       end
-      if f.min and f.ts and (f.qty or 0) > 0 and insertSample(h, f.ts, f.min) then added = added + 1 end
+      if f.min and f.ts and (f.qty or 0) > 0 and insertSample(h, f.ts, f.min, f.qty) then added = added + 1 end
       table.sort(h, function(a, b) return a[1] < b[1] end)
       ns.CompactPrices(h)
     end
   end
   db.marketGenerated = m.generated
   ns.marketFresh = true
+  ns.ClearCache()
   local ageH = (ns.Now() - m.generated) / 3600
   ns.Print(string.format("Market data loaded (%s, %d items, %.0f h old).", m.factionHouse or "?", ns.CountKeys(m.items), ageH))
 end
@@ -58,6 +64,7 @@ function ns.LoadPastPrices()
     end
   end
   db.pastGenerated = pp.generated
+  ns.ClearCache()
   ns.Print(string.format("Past prices loaded: %d prices for %d items (Data by Umbral Market).", added, items))
 end
 

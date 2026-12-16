@@ -438,6 +438,38 @@ SlashCmdList.GOLDORACLE("check")
 local saved = C_AuctionHouse.PlaceBid; C_AuctionHouse.PlaceBid = nil
 ns.LoginHealth()
 C_AuctionHouse.PlaceBid = saved
+-- forecasts cache: tooltips and list refreshes reuse a forecast for a few seconds; a new
+-- price for the item drops it at once. The rest of these tests change prices directly.
+do
+  ns.PRED_TTL = 3
+  local saveGT = GetTime; local tt = 5000; GetTime = function() return tt end
+  local a = ns.Predict(13468, 7)
+  assert(ns.Predict(13468, 7) == a, "forecast not reused")
+  ns.RecordPrice(13468, (a.cur or 400000) + 1000, "Black Lotus", 1)
+  assert(ns.Predict(13468, 7) ~= a, "new price kept the old forecast")
+  tt = tt + 5
+  local b = ns.Predict(13468, 7); tt = tt + 5
+  assert(ns.Predict(13468, 7) ~= b, "forecast kept past its time")
+  GetTime = saveGT; ns.PRED_TTL = 0
+  print("forecast cache check: ok")
+end
+-- market history brings listed counts: the chart's volume bars have something to show
+do
+  local saveM, saveGen = GoldOracle_Market, ns.db.marketGenerated
+  local t = ns.Now() - 3 * 3600
+  ns.db.prices[777001] = { { t + 60, 5000 } }                  -- a price you scanned, no count
+  GoldOracle_Market = { generated = ns.Now() - 60, factionHouse = "Test", items = {
+    [777001] = { f = { min = 5100, ts = ns.Now() - 600, qty = 30, hist = { { t, 5000, 120 }, { t - 21600, 5200, 90 } } } } } }
+  ns.LoadMarket()
+  local h = ns.db.prices[777001]
+  local withQ = 0
+  for _, s in ipairs(h) do if s[3] then withQ = withQ + 1 end end
+  assert(withQ >= 3, "listed counts not kept: " .. withQ)
+  GoldOracle_Market, ns.db.marketGenerated = saveM, saveGen
+  ns.db.prices[777001] = nil
+  if saveM then ns.market = saveM end
+  print("market listed counts check: ok")
+end
 print("farms data version", ns.FarmsDataVersion, "farms", #ns.Farms)
 -- saved data from the broken ledger is cleaned on load
 do
@@ -467,7 +499,7 @@ do
   assert(ns.HistoryURL("2026-12-09 hotfix") == nil, "raid opening is not a hotfix post")
   print("hotfix links check: ok")
 end
--- tooltip: only the verdict, full forecast with Shift
+-- tooltip: price lines and the verdict, full forecast with Shift
 do
   local cb
   TooltipDataProcessor.AddTooltipPostCall = function(_, fn) cb = fn end
@@ -475,15 +507,32 @@ do
   local lines = {}
   local tt = { AddLine = function(_, t) lines[#lines + 1] = t end }
   ns.db.watch[8846] = true
+  local savedP = ns.db.prices[8846]
+  ns.db.prices[8846] = { { ns.Now() - 5 * 3600 - 60, 7000 } }; ns.ForgetPrediction(8846)
   cb(tt, { id = 8846 })
-  assert(#lines == 2 and lines[2]:find("GoldOracle: ", 1, true), "tooltip should be one verdict line")
-  local plain = lines[2]:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+  assert(lines[#lines - 1]:find("Latest: |r|cffffffff5h", 1, true), "age: " .. lines[#lines - 1])
+  local function plainOf(l) return (l:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+  -- price lines first: Auction: ..., (Last 24h: ... sold), Latest: 5h; then the verdict
+  assert(plainOf(lines[2]):find("^Auction: "), "no auction price line: " .. tostring(lines[2]))
+  assert(plainOf(lines[#lines - 1]):find("^Latest: %d+[hd]$") or plainOf(lines[#lines - 1]) == "Latest: <1h", plainOf(lines[#lines - 1]))
+  assert(lines[#lines]:find("GoldOracle: ", 1, true), "verdict line last")
+  local plain = plainOf(lines[#lines])
   assert(plain == "GoldOracle: BUY" or plain == "GoldOracle: SELL" or plain == "GoldOracle: HOLD", plain)
   local oldShift = IsShiftKeyDown
   IsShiftKeyDown = function() return true end
   lines = {}; cb(tt, { id = 8846 })
-  assert(#lines > 2, "Shift should show the full forecast")
+  assert(#lines > 5, "Shift should show the full forecast")
   IsShiftKeyDown = oldShift
+  ns.db.prices[8846] = savedP; ns.ForgetPrediction(8846)
+  -- an item GoldOracle doesn't track: price from the companion's every-item table
+  local saveM = ns.market
+  ns.market = { items = {}, allTs = ns.Now() - 3 * 86400, all = { [3825] = { 1150, 12, 4 } } }
+  lines = {}; cb(tt, { id = 3825 })
+  local got = {}
+  for _, l in ipairs(lines) do got[#got + 1] = (l:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+  assert(got[2] == "Auction: " .. ns.Money(1150) and got[3] == "Last 24h: 4 sold" and got[4] == "Latest: 3d" and #got == 4,
+    table.concat(got, " / "))
+  ns.market = saveM
   print("tooltip check: ok (" .. plain .. ")")
 end
 -- net worth per character: recorded per character, picker shows one character
@@ -505,7 +554,7 @@ end
 -- themes switch live with the windows open; inline pictures and their fallback
 do
   ns.ToggleMain(); ns.ToggleOperations(); ns.ToggleLedger()
-  for _, k in ipairs({ "horde", "arcane", "frost", "gold" }) do
+  for _, k in ipairs({ "horde", "arcane", "frost", "noir", "gold" }) do
     ns.SetTheme(k)
     assert(ns.Skin.key == k and ns.db.opts.theme == k, "theme " .. k)
   end
@@ -566,7 +615,7 @@ end
 -- crafting cost floor: a flask far below its material cost is not forecast to stay there
 do
   local now = ns.Now()
-  local function setPrice(id, p) ns.db.prices[id] = { { now - 60, p } } end
+  local function setPrice(id, p) ns.db.prices[id] = { { now - 60, p } }; ns.ForgetPrediction(id) end
   setPrice(8846, 5000); setPrice(13423, 3000); setPrice(13468, 400000)   -- Gromsblood, Stonescale, Lotus
   setPrice(13510, 300000)                                                  -- Titans at 30g
   local fl = ns.CraftFloor(13510)

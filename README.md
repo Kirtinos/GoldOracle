@@ -123,7 +123,7 @@ age. Each item's forecast panel shows the changes that touched it.
   in the bottom-right corner.
 - **Settings** (header button):
   - **Theme:** Gold (amber to burnt orange), Horde (Horde red), Arcane (deep purple) or
-    Frost (deep blue). Click a preview card; it switches straight away, no `/reload`.
+    Frost (deep blue) and Noir (near-black with gold, v0.19). Click a preview card; it switches straight away, no `/reload`.
   - **Text size** (11-20), **window size** and **body font** (clean Arial or classic
     Friz). These also apply at once; a new text size spaces the list rows after `/reload`.
   - Optional modules with on/off switches.
@@ -418,6 +418,16 @@ The **Flip** tab (or `/go flip`):
 The Forecast details also get an "hours" row, and `/go hours <item>` prints the cheapest and dearest hours in chat.
 
 The companion needs about 4 days of hourly data, with most hours seen, before an item gets a day profile. It looks back up to 21 days. Without the companion, your own scans can teach it too, if you price-check at different hours over a few days.
+
+## Item tooltips (v0.19.1)
+
+Every item with a price gets three short lines:
+
+- `Auction: 12g 34s`: the cheapest listing, from your newest scan or the companion's market data, whichever is newer.
+- `Last 24h: 15 sold`: how many sold on your auction house in the last 24 hours. This needs the companion.
+- `Latest: 5h`: how old that price is, in hours, or in days (`3d`) once it's two days or more.
+
+Tracked items also get the `GoldOracle: BUY/SELL/HOLD` line. Hold Shift for the full forecast. `/go tooltip off` hides all of it.
 
 ## Commands
 `/go`, `/go check`, `/go history`, `/go operations`, `/go snipe`, `/go set ...`, `/go ledger`, `/go flip`, `/go hours <item>`, `/go accuracy`, `/go weights reset`, `/go paste`, `/go scan`, `/go full`, `/go add <item>`, `/go remove <item>`,

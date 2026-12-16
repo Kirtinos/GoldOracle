@@ -607,7 +607,7 @@ function ns.RefreshLedgerUI()
   if who and a.byChar and a.byChar[who] then wg, wi = a.byChar[who].gold, a.byChar[who].items
   else wg, wi = a.gold or 0, a.items or 0 end
   wv = wg + wi
-  tiles.worth:SetLabel("Net worth · " .. (who or "all characters"))
+  tiles.worth:SetLabel(who and ("Net worth · " .. who) or "Net worth")
   if tiles.worth.arrow then
     tiles.worth.arrow:ClearAllPoints()
     tiles.worth.arrow:SetPoint("LEFT", tiles.worth.label, "LEFT", (tiles.worth.label:GetStringWidth() or 100) + 4, 0)
@@ -699,7 +699,7 @@ function ns.ToggleLedger()
     chart = ns.Chart(chartCard)
     chart:SetPoint("TOPLEFT", 0, -30); chart:SetPoint("BOTTOMRIGHT", 0, 0)
     -- no volume strip here: dates right under the line, values on the right
-    chart.plot:ClearAllPoints(); chart.plot:SetPoint("TOPLEFT", 16, -8); chart.plot:SetPoint("BOTTOMRIGHT", -62, 26)
+    chart.plot:ClearAllPoints(); chart.plot:SetPoint("TOPLEFT", 16, -22); chart.plot:SetPoint("BOTTOMRIGHT", -62, 28)
     local h = ns.WIN_H + y - CH - (ns.FOOT_H + 10) - 12
     local rows = math.max(3, math.floor((h - 30) / ns.RowH()))
     local ov = CreateFrame("Frame", nil, win)

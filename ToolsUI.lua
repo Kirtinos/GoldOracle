@@ -145,7 +145,7 @@ local function refreshTiles()
     if r.eval and r.eval.profit and (not best or r.eval.profit > best.eval.profit) then best = r end
   end
   tiles.craft.value:SetText(best and ((best.eval.profit >= 0 and c.good .. "+" or c.bad .. "-") .. ns.Money(math.abs(best.eval.profit)) .. "|r") or c.muted .. "—|r")
-  tiles.craft.sub:SetText(best and (best.rec.name .. ((best.eval.canMake or 0) > 0 and (" · " .. best.eval.canMake .. " ready") or "")) or "turn on Crafting, open your professions")
+  tiles.craft.sub:SetText(best and (best.rec.name .. ((best.eval.canMake or 0) > 0 and (" · " .. best.eval.canMake .. " ready") or "")) or "turn on Crafting in Settings")
   local ready, total, names = 0, 0, {}
   for _, cd in ipairs(ns.ModuleOn("cooldowns") and ns.CooldownList() or {}) do
     total = total + 1

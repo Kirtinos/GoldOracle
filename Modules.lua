@@ -6,7 +6,7 @@ ns.Modules = {
   { key = "crafting",   name = "Crafting advisor",
     desc = "Craft or sell the materials? Profit now and next week for every recipe you know." },
   { key = "cooldowns",  name = "Cooldowns across alts",
-    desc = "Transmutes, Mooncloth, Cured Rugged Hide and Salt Shaker on every character, with alerts." },
+    desc = "Transmutes, Mooncloth and other cooldowns on every character, with alerts." },
   { key = "alerts",     name = "Price alerts",
     desc = "Sound and chat alert when an item goes under or over a price you set." },
   { key = "disenchant", name = "Disenchant snipes",
@@ -65,14 +65,16 @@ function ns.SetScale(s)
 end
 
 -- A small preview card of a theme: its own window colours, dark cards and accent.
-local function themeCard(parent, key)
+local function themeCard(parent, key, w)
   local t = ns.Themes[key]
   local f = CreateFrame("Button", nil, parent)
-  f:SetSize(118, 62)
+  w = w or 118
+  f:SetSize(w, 62)
   local function c(v, a) return { v[1], v[2], v[3], a or 1 } end
   f.glow = ns.Box(f, { radius = 14, fill = { 0, 0, 0, 0 }, border = c(t.accent, 0.35), inset = -3 })
   f.box = ns.Box(f, { radius = 12, fill = { c(t.win[1]), c(t.win[3]) }, border = c(t.tint, 0.3) })
-  for i, x in ipairs({ { 8, 46 }, { 58, 50 } }) do
+  local half = math.floor((w - 24) / 2)
+  for i, x in ipairs({ { 8, half }, { 16 + half, w - 24 - half } }) do
     local p = CreateFrame("Frame", nil, f); p:SetSize(x[2], 18); p:SetPoint("TOPLEFT", x[1], -8)
     p.box = ns.Box(p, { radius = 6, fill = c(t.shade[1], 0.75) })
     if i == 1 then local d = ns.Dot(p, 5, c(t.accent), "OVERLAY"); d:SetPoint("LEFT", 6, 0) end
@@ -104,7 +106,7 @@ end
 
 function ns.ToggleModules()
   if not dlg then
-    dlg = ns.DialogFrame("GoldOracleModules", 580, 210 + 154 + #ns.Modules * 62, "Settings")
+    dlg = ns.DialogFrame("GoldOracleModules", 640, 210 + 154 + #ns.Modules * 62, "Settings")
     local L = 18
     local y = -60
     ns.Section(dlg, "Appearance", L, y)
@@ -113,9 +115,11 @@ function ns.ToggleModules()
     card:SetPoint("TOPLEFT", L, y); card:SetPoint("TOPRIGHT", dlg, "TOPRIGHT", -L, y); card:SetHeight(190)
     local th = ns.Text(card, "GoldOracleFont_Small"); th:SetPoint("TOPLEFT", 14, -12); th:SetText("THEME")
     themeCards = {}
+    local n = #ns.ThemeOrder
+    local cw = math.floor((640 - 2 * L - 28 - (n - 1) * 8) / n)
     for i, k in ipairs(ns.ThemeOrder) do
-      local tc = themeCard(card, k)
-      tc:SetPoint("TOPLEFT", 14 + (i - 1) * 128, -30)
+      local tc = themeCard(card, k, cw)
+      tc:SetPoint("TOPLEFT", 14 + (i - 1) * (cw + 8), -30)
       themeCards[k] = tc
     end
     local l1 = ns.Text(card, "GoldOracleFont_Small"); l1:SetPoint("TOPLEFT", 14, -106); l1:SetText("TEXT SIZE")

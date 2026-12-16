@@ -225,6 +225,7 @@ end
 
 function ns.RemoveFlip(id)
   ns.FlipList()[id] = nil
+  ns.ClearCache("flipcands")
   if ns.RefreshFlipUI then ns.RefreshFlipUI() end
 end
 

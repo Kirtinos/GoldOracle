@@ -10,7 +10,7 @@ local DEFAULTS = {
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.19.0"
+ns.VERSION = "0.19.1"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -243,7 +243,7 @@ local HELP = {
     { "set share 20", "also cap one purchase at this % of your gold (0 = off)" },
     { "set fontsize 15", "text size, 11 to 20 (also in Settings)" },
     { "set scale 110", "window size in % (also in Settings)" },
-    { "set theme gold|horde|arcane|frost", "colour theme (also in Settings)" },
+    { "set theme gold|horde|arcane|frost|noir", "colour theme (also in Settings)" },
     { "set smart|learn|sound|typo on|off", "sniper extras (or Sniper settings in Operations)" },
     { "bindkey", "bind Page Up to Buy top deal (each press is one step)" },
     { "region us|eu", "raid reset schedule (auto-detected)" },

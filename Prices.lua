@@ -38,6 +38,7 @@ local FULLSCAN_COOLDOWN = 15 * 60
 -- qty: how many were listed when the price was read (for the chart's volume bars)
 function ns.RecordPrice(id, unitPrice, name, qty)
   if not id or not unitPrice or unitPrice <= 0 then return end
+  if ns.ForgetPrediction then ns.ForgetPrediction(id) end
   local db = ns.db
   -- Prices seen at Blackwater are kept apart so they don't mix with your faction house's.
   if ns.atNeutral then
@@ -144,8 +145,12 @@ function ns.OnReplicateList()
       if ns.ProgressDone then ns.ProgressDone("Stopped: auction house closed") end
       return
     end
-    local last = math.min(n - 1, i + CHUNK - 1)
+    -- read for about 6 ms per frame (fixed count when the timer isn't there)
+    local clock = debugprofilestop
+    local t0 = clock and clock()
+    local last = math.min(n - 1, i + (clock and 20000 or CHUNK) - 1)
     for k = i, last do
+      if clock and (k - i) % 250 == 249 and clock() - t0 > 6 then last = k - 1; break end
       local name, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(k)
       if itemID and buyout and buyout > 0 and count and count > 0 then
         local unit = buyout / count
@@ -176,8 +181,9 @@ local function sendNext()
     if ns.ProgressDone then
       ns.ProgressDone(string.format("%s done: %d item(s), %d deal(s)", label, ns.scanTotal or 0, #(ns.deals or {})))
     end
-    if ns.GradePredictions then ns.GradePredictions(); ns.LogPredictions() end
     if ns.RefreshUI then ns.RefreshUI() end
+    -- grading and logging the forecasts touches every item: a moment later, not in the same frame
+    if ns.GradePredictions then C_Timer.After(0.2, function() ns.GradePredictions(); ns.LogPredictions() end) end
     if ns.RefreshFarmUI then ns.RefreshFarmUI() end
     if ns.RefreshPlanner then ns.RefreshPlanner() end
     return

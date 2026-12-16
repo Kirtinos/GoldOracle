@@ -53,7 +53,7 @@ local function showDetail(p)
   for _, r in ipairs(D.rows) do r:Hide() end
   if not p then
     D.icon:Hide(); D.badge:Hide(); D.name:SetText(""); D.line:SetText("")
-    D.empty:SetText(ns.C.muted .. "Click an item for the full reasoning and its price chart. Right-click for options, shift-click to link it.|r")
+    D.empty:SetText(ns.C.muted .. "Click an item for the full reasoning. Shift-click it, or click the small chart, for the big price chart. Right-click for options.|r")
     D.mini:SetForecast(nil)
     return
   end
@@ -111,6 +111,10 @@ local function itemMenu(p)
   local entries = {
     { text = "Price chart", func = function() ns.ShowChart(p) end },
     { text = "Explain in chat", func = function() SlashCmdList.GOLDORACLE("explain " .. id) end },
+    { text = "Link in chat", func = function()
+      local link = ns.ItemLink(id)
+      if link and ChatEdit_InsertLink then ChatEdit_InsertLink(link) end
+    end },
     { text = watched and "Stop watching" or "Watch this item", func = function()
       ns.db.watch[id] = (not watched) or nil; ns.RefreshUI()
     end },
@@ -210,7 +214,12 @@ local function buildMain()
   end
   search = ns.EditBox(main, 200, 28)
   search:SetPoint("TOPRIGHT", -12, y)
-  search:SetScript("OnTextChanged", function() ns.RefreshUI() end)
+  local searchGen = 0
+  search:SetScript("OnTextChanged", function()      -- refresh once typing pauses, not on every key
+    searchGen = searchGen + 1
+    local g = searchGen
+    C_Timer.After(0.15, function() if g == searchGen then ns.RefreshUI() end end)
+  end)
   local ph = ns.Text(search, "GoldOracleFont_Muted"); ph:SetPoint("LEFT", 10, 0); ph:SetText("Search items…")
   search:HookScript("OnEditFocusGained", function() ph:Hide() end)
   search:HookScript("OnEditFocusLost", function(self) ph:SetShown(self:GetText() == "") end)
@@ -225,16 +234,15 @@ local function buildMain()
       { key = "target", label = "Forecast", w = 82, justify = "RIGHT" },
       { key = "change", label = "Change", w = 118, sort = true, padL = 14, textW = 44 },
       { key = "range", label = "Likely range", w = 136, justify = "RIGHT" },   -- "Latest post" in New posts
-      { key = "conf", label = "Confidence", w = 90, sort = true, padL = 14 },
+      { key = "conf", label = "Confidence", w = 90, sort = true, padL = 8 },
     },
     onSort = function(key)
       if sortKey == key then sortDesc = not sortDesc else sortKey, sortDesc = key, key ~= "name" end
       ns.RefreshUI()
     end,
-    onSelect = function(it, btn)                     -- a left click also opens the chart window
-      showDetail(it.data)
-      if btn == "LeftButton" then ns.ShowChart(it.data) end
-    end,
+    onSelect = function(it) showDetail(it.data) end,  -- a click shows the details; the small chart opens the big one
+    onShift = function(it) showDetail(it.data); ns.ShowChart(it.data) end,
+    shiftHint = "Shift-click: price chart",
     menu = function(it) return itemMenu(it.data) end,
   })
 
@@ -457,7 +465,7 @@ function ns.RefreshUI()
   local counts = { all = #all, BUY = nb, SELL = ns_, posts = nPosts }
   for k, b in pairs(main.filters) do
     b:SetSelected(k == filter)
-    b:SetCount(counts[k])
+    b:SetCount((k == "BUY" or k == "SELL") and 0 or counts[k])   -- buy/sell totals are on the cards above
   end
   -- re-flow the chips (counts change their width)
   local prev
@@ -623,17 +631,48 @@ function ns.ShowNewsLog()
 end
 
 -- Tooltip line --------------------------------------------------------------------
+-- "5h", "3d", "<1h": how long ago
+local function ago(t)
+  local s = ns.Now() - t
+  if s < 3600 then return "<1h" end
+  if s < 48 * 3600 then return math.floor(s / 3600) .. "h" end
+  return math.floor(s / 86400) .. "d"
+end
+
+-- Auction price, sold in the last 24 hours and how old the newest price is:
+-- the newest of your own scans and the companion's market data.
+function ns.TooltipPriceLines(id)
+  local price, t = ns.CurrentPrice(id)
+  local m = ns.market and ns.market.items and ns.market.items[id]
+  local f = m and m.f
+  if f and f.ts and f.min and f.min > 0 and (f.qty or 0) > 0 and (not t or f.ts > t) then price, t = f.min, f.ts end
+  local s24 = f and f.s24
+  -- items GoldOracle doesn't track: the companion's latest snapshot of every item on your house
+  local a = ns.market and ns.market.all and ns.market.all[id]
+  local at = ns.market and ns.market.allTs
+  if a and at and (not t or at > t) then price, t = a[1], at; s24 = s24 or a[3] end
+  if not price then return nil end
+  local A, W = ns.C.accent, "|cffffffff"
+  local out = { A .. "Auction: |r" .. W .. ns.Money(price) .. "|r" }
+  if s24 then out[#out + 1] = A .. "Last 24h: |r" .. W .. s24 .. " sold|r" end
+  out[#out + 1] = A .. "Latest: |r" .. W .. ago(t) .. "|r"
+  return out
+end
+
 local function onTooltip(tt, data)
   if not ns.db or not ns.db.opts.tooltip then return end
   local id = data and data.id
   if not id then return end
+  local priceLines = ns.TooltipPriceLines(id)
   local tracked = ns.db.watch[id] or ns.db.prices[id]
   if not tracked then
     for _, s in ipairs(ns.db.signals) do if s.id == id then tracked = true; break end end
   end
+  if not tracked and not priceLines then return end
+  tt:AddLine(" ")
+  for _, l in ipairs(priceLines or {}) do tt:AddLine(l, 1, 1, 1) end
   if not tracked then return end
   local p = ns.Predict(id)
-  tt:AddLine(" ")
   -- Normally just the verdict. Hold Shift for the full forecast.
   if not (IsShiftKeyDown and IsShiftKeyDown()) then
     tt:AddLine(ns.C.accent .. "GoldOracle: |r" .. SIGNALS()[p.signal or "HOLD"], 1, 1, 1)

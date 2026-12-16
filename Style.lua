@@ -40,8 +40,13 @@ ns.Themes = {
     shade = { rgb(4, 23, 38), rgb(2, 18, 30), rgb(2, 17, 28) }, lh = rgb(10, 44, 70), head = rgb(5, 25, 40),
     tint = rgb(165, 216, 255), text = rgb(226, 242, 255), muted = rgb(162, 197, 224), tab = rgb(192, 220, 242),
     accent = rgb(150, 222, 255), accent2 = rgb(215, 242, 255) },
+  noir = { name = "Noir",
+    win = { rgb(32, 24, 14), rgb(24, 18, 11), rgb(17, 13, 8) },
+    shade = { rgb(9, 7, 4), rgb(7, 5, 3), rgb(7, 5, 3) }, lh = rgb(34, 26, 14), head = rgb(14, 10, 5),
+    tint = rgb(214, 178, 110), text = rgb(238, 230, 214), muted = rgb(170, 158, 140), tab = rgb(206, 196, 178),
+    accent = rgb(248, 211, 107), accent2 = rgb(112, 164, 235) },
 }
-ns.ThemeOrder = { "gold", "horde", "arcane", "frost" }
+ns.ThemeOrder = { "gold", "horde", "arcane", "frost", "noir" }
 
 local function a(c, alpha) return { c[1], c[2], c[3], alpha or 1 } end
 local function mul(c, k, alpha) return { c[1] * k, c[2] * k, c[3] * k, alpha or 1 } end
@@ -156,6 +161,26 @@ function ns.RefreshAllUI()
   for _, fn in ipairs({ ns.RefreshUI, ns.RefreshOperationsUI, ns.RefreshLedgerUI, ns.RefreshToolsUI,
                         ns.RefreshModulesUI, ns.RefreshEventsUI, ns.RefreshSniperSettings, ns.UpdateChart }) do
     if fn then pcall(fn) end
+  end
+end
+
+-- Repaint every themed piece. Used after a window opens for the first time: in game, some
+-- pieces of a window built while it was hidden kept their first look (square or wrongly
+-- coloured corners) until something repainted them.
+function ns.RepaintAll(root)
+  for obj in pairs(painted) do
+    if obj.Paint then
+      local ok = not root
+      if root then
+        local fr = obj.parent or (obj.GetParent and obj) or (obj.t and obj.t.GetParent and obj.t:GetParent())
+        local depth = 0
+        while fr and depth < 25 do
+          if fr == root then ok = true; break end
+          fr = fr.GetParent and fr:GetParent() or nil; depth = depth + 1
+        end
+      end
+      if ok then pcall(obj.Paint, obj) end
+    end
   end
 end
 
@@ -755,7 +780,7 @@ function ns.RowList(parent, x, y, width, opts)
       h:SetPoint("TOPLEFT", colX[i] - lead, 0)
       h:SetSize(c.w + lead, hh)
       h.text = ns.Text(h, "GoldOracleFont_ColHead")
-      h.text:SetPoint("LEFT", lead + (c.padL or 0), 0); h.text:SetWidth(c.w - (c.padL or 0))
+      h.text:SetPoint("LEFT", lead + (c.padL or 0), 0); h.text:SetWidth(c.w - (c.padL or 0) + ((c.justify or "LEFT") == "LEFT" and 6 or 0))   -- left headers may use the gap
       h.text:SetJustifyH(c.justify or "LEFT"); h.text:SetText(string.upper(c.label or "")); h.text:SetWordWrap(false)
       if c.sort and opts.onSort then
         h:SetScript("OnClick", function() opts.onSort(c.key) end)
@@ -810,7 +835,8 @@ function ns.RowList(parent, x, y, width, opts)
       if not shown then local A = ns.Skin.accent; GameTooltip:AddLine(it.title or "", A[1], A[2], A[3]) end
       if opts.tip then opts.tip(it, GameTooltip) end
       local hints = {}
-      if it.itemID then hints[#hints + 1] = "Shift-click: link in chat" end
+      if opts.onShift then hints[#hints + 1] = opts.shiftHint or "Shift-click: more"
+      elseif it.itemID then hints[#hints + 1] = "Shift-click: link in chat" end
       if opts.menu then hints[#hints + 1] = "Right-click: options" end
       if #hints > 0 then GameTooltip:AddLine(table.concat(hints, "   "), 0.5, 0.55, 0.62) end
       GameTooltip:Show()
@@ -823,6 +849,10 @@ function ns.RowList(parent, x, y, width, opts)
         L.selected = it.key; L:Refresh(); if opts.onSelect then opts.onSelect(it, "RightButton") end
         local entries, title = opts.menu(it)
         if entries and #entries > 0 then ns.Menu(entries, title) end
+        return
+      end
+      if IsShiftKeyDown and IsShiftKeyDown() and opts.onShift then
+        L.selected = it.key; L:Refresh(); opts.onShift(it)
         return
       end
       if IsShiftKeyDown and IsShiftKeyDown() and it.itemID then
@@ -1349,7 +1379,13 @@ function ns.Window(name, key, subtitle)
       end
     end
   end
-  f:HookScript("OnShow", function() C_Timer.After(0, f.layoutTabs); f.subtitle:SetText(headerLine()) end)
+  f:HookScript("OnShow", function()
+    C_Timer.After(0, f.layoutTabs); f.subtitle:SetText(headerLine())
+    if not f.repainted then
+      f.repainted = true
+      C_Timer.After(0, function() ns.RepaintAll(f) end)
+    end
+  end)
   f.layoutTabs()
   if f.tabs[key] then f.tabs[key]:LockHighlight() end
 

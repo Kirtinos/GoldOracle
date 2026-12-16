@@ -236,8 +236,22 @@ def open_db():
     CREATE TABLE IF NOT EXISTS sold (ts INTEGER, house TEXT, item INTEGER, qty INTEGER, value INTEGER);
     CREATE INDEX IF NOT EXISTS sold_i ON sold(house, item, ts);
     CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+    CREATE TABLE IF NOT EXISTS latest (house TEXT, item INTEGER, minp INTEGER, qty INTEGER, ts INTEGER,
+                                       PRIMARY KEY (house, item));
     """)
     return db
+
+
+def store_latest(db, house, rows, ts):
+    """The newest snapshot of every item on a house (cheapest price, amount listed): for the
+    tooltip's price on items GoldOracle doesn't track. rows: (item, min, qty)."""
+    db.execute("CREATE TABLE IF NOT EXISTS latest (house TEXT, item INTEGER, minp INTEGER, qty INTEGER, ts INTEGER, "
+               "PRIMARY KEY (house, item))")
+    old = db.execute("SELECT MAX(ts) FROM latest WHERE house=?", (house,)).fetchone()[0]
+    if old and old > ts:
+        return
+    db.execute("DELETE FROM latest WHERE house=?", (house,))
+    db.executemany("INSERT INTO latest VALUES (?,?,?,?,?)", [(house, i, p, q, ts) for i, p, q in rows])
 
 
 def market_price(rows):
@@ -284,6 +298,7 @@ def record_house(db, house, listings, ts, keep_ids):
     db.executemany("INSERT INTO snap VALUES (?,?,?,?,?,?,?)", [
         (ts, house, iid, min(p for _, p in rows), market_price(rows), sum(q for q, _ in rows), len(rows))
         for iid, rows in per_item.items() if iid in keep_ids or iid in sold])
+    store_latest(db, house, [(iid, min(p for _, p in rows), sum(q for q, _ in rows)) for iid, rows in per_item.items()], ts)
     db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"last_{house}", str(ts)))
     cutoff = ts - KEEP_DAYS * 86400
     db.execute("DELETE FROM snap WHERE ts < ?", (cutoff,))
@@ -377,7 +392,8 @@ def item_block(db, house, iid, now):
                        (house, iid, now - 7 * 86400)).fetchone()[0]
     days = min(7.0, (now - first) / 86400) if first else 0
     latest = db.execute("SELECT v FROM meta WHERE k=?", (f"last_{house}",)).fetchone()
-    hist = db.execute("""SELECT (ts/21600)*21600 AS slot, MIN(minp) FROM snap WHERE house=? AND item=? AND ts>=?
+    hist = db.execute("""SELECT (ts/21600)*21600 AS slot, MIN(minp), CAST(ROUND(AVG(qty)) AS INTEGER) FROM snap
+                         WHERE house=? AND item=? AND ts>=?
                          GROUP BY slot ORDER BY slot""", (house, iid, now - 14 * 86400)).fetchall()
     if not row and not s24:
         return None
@@ -396,7 +412,7 @@ def item_block(db, house, iid, now):
         b.update({"min": row[0], "mkt": row[1], "qty": row[2], "n": row[3], "ts": row[4]})
         if latest and row[4] < int(latest[0]):   # none listed right now: keep the last price
             b["qty"], b["n"] = 0, 0
-    b["hist"] = [[int(t), int(p)] for t, p in hist]
+    b["hist"] = [[int(t), int(p), int(q or 0)] for t, p, q in hist]      # time, cheapest, listed
     # older days from the one-time import (Umbral Market), before our own history starts
     first_own = int(hist[0][0]) if hist else now - 14 * 86400
     b["hist"] = history_import.daily_before(db, iid, first_own) + b["hist"]
@@ -476,7 +492,7 @@ def day_profile(db, house, iid, now, days=21):
 
 def lua_block(b):
     parts = [f"{k}={b[k]}" for k in ("min", "mkt", "qty", "n", "ts", "s24", "s7", "days", "sp") if k in b]
-    hist = ",".join(f"{{{t},{p}}}" for t, p in b.get("hist", []))
+    hist = ",".join("{" + ",".join(str(int(x)) for x in pt[:3]) + "}" for pt in b.get("hist", []))
     best = ",".join(str(t) for t in b.get("best", []))
     extra = ("," + b["_extra"]) if b.get("_extra") else ""
     if "hp" in b:
@@ -521,6 +537,22 @@ def export(db, cfg, fac, neu, names, now, leads=()):
         lines.append(f"    [{iid}] = {{{','.join(inner)}}},")
         count += 1
     lines.append("  },")
+    # every other item on your house: cheapest price, amount listed, sold in 24 h (tooltips)
+    lt = db.execute("SELECT MAX(ts) FROM latest WHERE house=?", (fac,)).fetchone()[0]
+    if lt and now - lt < 3 * 86400:
+        sold24 = dict(db.execute("SELECT item, SUM(qty) FROM sold WHERE house=? AND ts>=? GROUP BY item",
+                                 (fac, now - 86400)).fetchall())
+        rows = db.execute("SELECT item, minp, qty FROM latest WHERE house=? AND qty>0 ORDER BY item", (fac,)).fetchall()
+        lines.append(f"  allTs = {lt},")
+        lines.append("  all = {")
+        chunk = []
+        for iid, p, q in rows:
+            chunk.append(f"[{iid}]={{{p},{q},{int(sold24.get(iid, 0))}}}")
+            if len(chunk) == 40:
+                lines.append("    " + ",".join(chunk) + ","); chunk = []
+        if chunk:
+            lines.append("    " + ",".join(chunk) + ",")
+        lines.append("  },")
     if skills:
         n = sum(x[2] for x in skills)
         sk = sum(x[0] * x[2] for x in skills) / n

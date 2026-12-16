@@ -194,8 +194,8 @@ end
 
 local COLS = {
   today = {
-    { key = "name", label = "Item", w = 160 }, { key = "buyAt", label = "Buy around", w = 86 },
-    { key = "buy", label = "Pay", w = 72, justify = "RIGHT" }, { key = "sellAt", label = "Sell around", w = 86, padL = 14 },
+    { key = "name", label = "Item", w = 160 }, { key = "buyAt", label = "Buy at", w = 86 },
+    { key = "buy", label = "Pay", w = 72, justify = "RIGHT" }, { key = "sellAt", label = "Sell at", w = 86, padL = 14 },
     { key = "sell", label = "Ask", w = 72, justify = "RIGHT" }, { key = "gap", label = "Swing", w = 74, padL = 12 },
     { key = "gapPct", label = "", w = 38, justify = "RIGHT" },
     { key = "each", label = "Each", w = 64, justify = "RIGHT" }, { key = "day", label = "Per day", w = 112, justify = "RIGHT" } },
@@ -261,9 +261,19 @@ local function showDetail()
   })
 end
 
+-- Buttons and details for the selected row (a click only needs this, not a full refresh).
+local function refreshSelection()
+  btn.add:SetShown(sub == "today"); btn.remove:SetShown(sub == "mine")
+  btn.find:SetEnabled(ns.ahOpen and selected ~= nil and selected.itemID ~= nil)
+  local mineSel = selected and selected.itemID and ns.FlipList()[selected.itemID]
+  btn.add:SetEnabled(sub == "today" and selected ~= nil and not mineSel)
+  btn.add:SetText(mineSel and "In my flips" or "Add to my flips")
+  btn.remove:SetEnabled(selected ~= nil)
+  showDetail()
+end
+
 function ns.RefreshFlipUI()
   if not win or not win:IsShown() then return end
-  ns.ClearCache("flipcands")
   win.seg:Select(sub)
   local cands = ns.FlipCandidates()
   local mine, active, inFlips = 0, 0, 0
@@ -312,18 +322,11 @@ function ns.RefreshFlipUI()
     for _, it in ipairs(lists[sub].items) do if it.key == selected.key then still = it end end
     selected = still
   end
-  -- buttons for this sub-tab
-  btn.add:SetShown(sub == "today"); btn.remove:SetShown(sub == "mine")
-  btn.find:SetEnabled(ns.ahOpen and selected ~= nil and selected.itemID ~= nil)
-  local mineSel = selected and selected.itemID and ns.FlipList()[selected.itemID]
-  btn.add:SetEnabled(sub == "today" and selected ~= nil and not mineSel)
-  btn.add:SetText(mineSel and "In my flips" or "Add to my flips")
-  btn.remove:SetEnabled(selected ~= nil)
   btn.remind:SetText(ns.db.opts.flipRemind == false and "Reminders: off" or "Reminders: on")
   local off = ns.HourOffset()
   win.footer:Set({ { dot = "good", text = "Hours in your time (UTC" .. (off == 0 and "" or string.format("%+d", off > 12 and off - 24 or off)) .. ")" },
     { dot = "accent", text = "Pay and ask follow the day's middle price" } }, "Right-click a row for more")
-  showDetail()
+  refreshSelection()
 end
 
 local function findSelected()
@@ -356,7 +359,7 @@ local function build()
     local key = s.key
     lists[key] = ns.RowList(win, 12, y - 40, ns.WIN_W - 24, {
       rows = 6, icon = true, cols = COLS[key],
-      onSelect = function(it) selected = it; ns.RefreshFlipUI() end,
+      onSelect = function(it) selected = it; refreshSelection() end,
       menu = function(it)
         local e = {}
         local id = it.itemID
@@ -424,5 +427,5 @@ end
 function ns.FlipSelect(n)
   local L = lists[sub]
   local it = L and L.items[n or 1]
-  if it then L.selected = it.key; L:Refresh(); selected = it; ns.RefreshFlipUI() end
+  if it then L.selected = it.key; L:Refresh(); selected = it; refreshSelection() end
 end

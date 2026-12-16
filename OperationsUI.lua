@@ -347,7 +347,7 @@ function ns.RefreshOperationsUI()
   -- tiles
   local best = ns.deals[1]
   tiles.deals.value:SetText((#ns.deals > 0 and c.good or c.muted) .. #ns.deals .. "|r")
-  tiles.deals.sub:SetText(best and string.format("best: %s +%s", best.name or nameOf(best.id), ns.Money(best.profit)) or "run a snipe pass at the auction house")
+  tiles.deals.sub:SetText(best and string.format("best: %s +%s", best.name or nameOf(best.id), ns.Money(best.profit)) or "open the AH, press Snipe pass")
   local spent = spentToday()
   tiles.spent.value:SetText(spent > 0 and ns.Money(spent) or (c.muted .. "nothing yet|r"))
   tiles.spent.sub:SetText("cap per purchase " .. ns.Money(ns.SpendCap()))

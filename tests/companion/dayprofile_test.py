@@ -42,4 +42,23 @@ db2.executescript("CREATE TABLE snap (ts INTEGER, house TEXT, item INTEGER, minp
 for h in range(30):
     db2.execute("INSERT INTO snap VALUES (?,?,?,?,?,?,?)", (NOW - h * 3600, "f", 1, 100, 100, 5, 1))
 assert fa.day_profile(db2, "f", 1, NOW) is None
+# history points carry how many were listed (the chart's volume bars)
+lua2 = fa.lua_block({"min": 5, "hist": [[100, 5, 42], [200, 6]]})
+assert "hist={{100,5,42},{200,6}}" in lua2, lua2
 print("day profile test: ok")
+
+
+# every item on your house goes into a compact table for tooltips (latest price, listed, sold 24h)
+import tempfile  # noqa: E402
+tmp = tempfile.mkdtemp()
+fa.DATA_DIR = tmp
+db4 = fa.open_db()
+fa.store_latest(db4, "113", [(2589, 120, 40), (3825, 900, 5), (999, 50, 0)], NOW - 600)
+db4.execute("INSERT INTO sold VALUES (?,?,?,?,?)", (NOW - 3600, "113", 3825, 7, 6300))
+fa.store_latest(db4, "113", [(2589, 999, 1)], NOW - 7200)        # older snapshot: ignored
+cfg = {"region": "eu", "faction": "Horde", "addon_dir": tmp, "wtf_dir": tmp, "model": False}
+fa.export(db4, cfg, "113", None, {}, NOW)
+out = open(os.path.join(tmp, "MarketData.lua"), encoding="utf-8").read()
+assert f"allTs = {NOW - 600}" in out, out[-400:]
+assert "[2589]={120,40,0}" in out and "[3825]={900,5,7}" in out and "[999]=" not in out, out[-400:]
+print("every-item prices test: ok")

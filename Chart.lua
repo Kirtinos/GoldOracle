@@ -317,13 +317,18 @@ function ns.Chart(parent, opts)
         seg(0, Y(v), W, Y(v), { tint[1], tint[2], tint[3], 0.08 }, 1)
         label(shortMoney(v), "LEFT", W + 8, Y(v), "LEFT")
       end
-      local fmt = (t1 - t0) > 20 * DAY and "%b %d" or "%a %d"
+      -- dates under the plot; a day that repeats shows its time instead ("Wed 16", "12:00")
+      local span = t1 - t0
+      local fmt = span > 20 * DAY and "%b %d" or "%a %d"
       local nT = 5
+      local prevDay
       for i = 0, nT do
-        local t = t0 + (t1 - t0) * i / nT
+        local t = t0 + span * i / nT
         local just = (i == 0) and "LEFT" or ((i == nT) and "RIGHT" or "CENTER")
         local pt = (i == 0) and "TOPLEFT" or ((i == nT) and "TOPRIGHT" or "TOP")
-        label(date(fmt, floor(t)), pt, X(t), volOn and -60 or -8, just)
+        local text = date(fmt, floor(t))
+        if text == prevDay then text = date("%H:%M", floor(t)) else prevDay = text end
+        label(text, pt, X(t), volOn and -60 or -8, just)
       end
     end
 
@@ -490,6 +495,9 @@ function ns.Chart(parent, opts)
         label("listed", "TOPLEFT", 2, VH, "LEFT", self.vol)
       else
         self.vol:Hide()
+        if self.show.volume and not series and not anyQ then
+          label("No listing counts for this item yet: they come with the companion's market data.", "BOTTOMLEFT", 6, 6, "LEFT")
+        end
       end
     end
     self.series = series
@@ -650,7 +658,7 @@ function ns.Chart(parent, opts)
       if button == "RightButton" then c:ResetView() end
       drag = nil
     end)
-    c.plot:SetScript("OnUpdate", function()
+    local function onUpdate()
       local x = (c.plot:IsMouseOver() == true) and cursorX() or nil
       if drag and drag.x and x and c.W and c.W > 0 then
         local t = GetTime and GetTime() or 0
@@ -661,8 +669,10 @@ function ns.Chart(parent, opts)
         end
       end
       crosshair(x)
-    end)
-    c.plot:SetScript("OnLeave", function() crosshair(nil) end)
+      if not x and not drag then c.plot:SetScript("OnUpdate", nil) end   -- idle: stop running every frame
+    end
+    c.plot:SetScript("OnEnter", function() c.plot:SetScript("OnUpdate", onUpdate) end)
+    c.plot:SetScript("OnLeave", function() crosshair(nil); if not drag then c.plot:SetScript("OnUpdate", nil) end end)
   end
 
   c:SetScript("OnSizeChanged", function(self) if shown then self:SetForecast(shown, true) end end)

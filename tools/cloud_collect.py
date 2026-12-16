@@ -112,7 +112,9 @@ def collect(api, cfg, db, now=None):
         payloads = [api.get(p.format(ruleset=rs, house=house), allow_404=True)
                     for p in (cfg["auctions_path"], cfg["commodities_path"])]
         if any(payloads):
-            n, sold, gap = fa.record_house(db, house, list(fa.normalise(payloads)), now, everything)
+            # your own house: every item (tooltip prices for anything); other houses: tracked items
+            keep = Everything() if house == fac else everything
+            n, sold, gap = fa.record_house(db, house, list(fa.normalise(payloads)), now, keep)
             print(f"  house {names.get(house, house)}: {n} listings, ~{sold} units sold since last run")
     leads = fa.record_leads(api, cfg, db, now, everything)
     snap = {
