@@ -10,7 +10,7 @@ local DEFAULTS = {
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.17.2"
+ns.VERSION = "0.17.3"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -74,7 +74,7 @@ local function pruneSignals()
 end
 
 -- Parse a block of notes once. Returns the number of signals added.
-function ns.IngestText(text, title, t, key, url)
+function ns.IngestText(text, title, t, key, url, trust)
   if not text or text:match("^%s*$") then return 0 end
   key = key or ("text:" .. hash(text))
   if ns.db.newsSeen[key] then return 0 end
@@ -104,7 +104,11 @@ function ns.IngestText(text, title, t, key, url)
     if not dup then kept[#kept + 1] = s end
   end
   sigs = kept
-  for _, s in ipairs(sigs) do s.url = url; table.insert(ns.db.signals, s) end
+  for _, s in ipairs(sigs) do
+    s.url = url
+    if trust and trust < 1 then s.conf = (s.conf or 0.5) * trust end   -- e.g. Wowhead: not Blizzard's own words
+    table.insert(ns.db.signals, s)
+  end
   ns.db.newsSeen[key] = true
   ns.db.newsSeen["text:" .. hash(text)] = true
   table.insert(ns.db.newsLog, { title = title or "notes", t = t or ns.Now(), count = #sigs })
@@ -168,7 +172,8 @@ function ns.ProcessExternalNews()
         local key = old .. ":" .. sec.tag
         if not ns.db.newsSeen[key] then
           local title = post.title .. (sec.tag ~= "intro" and (" / " .. sec.tag) or "")
-          newSignals = newSignals + ns.IngestText(sec.text, title, sec.t, key, url)
+          newSignals = newSignals + ns.IngestText(sec.text, title, sec.t, key, url,
+            post.source == "wowhead" and 0.7 or nil)
           any = true
         end
       end

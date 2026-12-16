@@ -556,6 +556,19 @@ Your `config.ini` needs `addon_dir` set (the `[game]` section) for this.
 - **Data by Umbral Market** (https://umbralmarket.com/forever). Their terms ask for this
   credit wherever the prices are shown: it's in the Settings window and on the chart.
 
+## Wowhead news (v0.17.3)
+
+Besides Blizzard's own posts, the news fetcher (`run_companion.bat`) reads WoW: Forever
+articles from Wowhead's news feed: their headline and summary, which Wowhead publishes in
+its RSS feed (full articles aren't downloaded). The same readers handle them: item changes,
+dates for the calendar, raids, zones and professions linked to items.
+
+- Wowhead's copies of Blizzard posts are skipped; those come from Blizzard directly.
+- Wowhead often reports datamined or unconfirmed changes, so its signals count 70% as
+  much as Blizzard's. Their reasons start with "Wowhead:" and link to the article.
+- `[news] wowhead = off` in config.ini turns it off; `wowhead_feed` sets the feed address
+  if the automatic choice ever stops working.
+
 ## Holidays from the in-game calendar (v0.17.2)
 
 GoldOracle reads the game's own calendar at login (quietly, no window opens) and puts its

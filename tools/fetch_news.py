@@ -32,7 +32,14 @@ TITLE_MUST = ["forever"]
 TITLE_ANY = ["hotfix", "patch notes", "maintenance", "update", "economy", "auction", "change",
              "raid", "phase", "roadmap", "coming", "announc", "schedule", "open", "launch", "event",
              "profession", "darkmoon", "season", "content"]
-KEEP_POSTS = 40
+KEEP_POSTS = 60
+# Wowhead's news feeds (RSS: headline, summary and link; full articles aren't downloaded).
+# The first address that answers with WoW: Forever articles is used; the general feed is
+# filtered to Forever. Override with [news] wowhead_feed in config.ini.
+WOWHEAD_FEEDS = ["https://www.wowhead.com/news/rss/forever",
+                 "https://www.wowhead.com/forever/news/rss",
+                 "https://www.wowhead.com/news/rss/all"]
+WOWHEAD_MAX = 15
 UA = "GoldOracle-news/0.1 (personal WoW addon helper)"
 
 
@@ -102,6 +109,53 @@ def fetch_tracker(region):
     return posts
 
 
+def parse_rss(xml_text):
+    """[(title, link, summary, epoch, guid, categories)] from an RSS 2.0 feed."""
+    import xml.etree.ElementTree as ET
+    from email.utils import parsedate_to_datetime
+    out = []
+    root = ET.fromstring(xml_text)
+    for it in root.iter("item"):
+        g = lambda tag: (it.findtext(tag) or "").strip()
+        try:
+            t = int(parsedate_to_datetime(g("pubDate")).timestamp())
+        except Exception:
+            t = int(time.time())
+        cats = [c.text or "" for c in it.findall("category")]
+        out.append((g("title"), g("link"), g("description"), t, g("guid") or g("link"), cats))
+    return out
+
+
+def is_forever(title, link, cats):
+    blob = " ".join([title, link] + cats).lower()
+    return "/forever/" in link.lower() or "forever" in blob
+
+
+def fetch_wowhead(feeds=None, get=None):
+    """Recent WoW: Forever articles from Wowhead's RSS feed, as posts (source "wowhead").
+    Wowhead's copies of Blizzard posts (blue tracker) are skipped: those come from Blizzard."""
+    get = get or get_text
+    for url in feeds or WOWHEAD_FEEDS:
+        try:
+            items = parse_rss(get(url))
+        except Exception as e:
+            print(f"  Wowhead feed {url}: {e}")
+            continue
+        keep = [x for x in items if is_forever(x[0], x[1], x[5]) and "/blue-tracker/" not in x[1]]
+        if not keep:
+            continue
+        posts = []
+        for title, link, summary, t, guid, _ in keep[:WOWHEAD_MAX]:
+            text = clean(f"{title}.\n{summary}")
+            posts.append({"id": "wh-" + hashlib.sha1(guid.encode("utf-8")).hexdigest()[:12],
+                          "title": "Wowhead: " + title, "date": t, "url": link, "text": text,
+                          "source": "wowhead"})
+        print(f"  Wowhead: {len(posts)} WoW: Forever article(s) from {url}")
+        return posts
+    print("  Wowhead: no WoW: Forever articles found in its feeds")
+    return []
+
+
 def lua_string(s):
     level = 0
     while ("]" + "=" * level + "]") in s:
@@ -142,6 +196,8 @@ def write_news(addon_dir, posts):
         lines.append(f"    title = {lua_string(p['title'])},")
         lines.append(f"    date = {int(p['date'])},")
         lines.append(f"    url = {lua_string(p.get('url', ''))},")
+        if p.get("source"):
+            lines.append(f"    source = {lua_string(p['source'])},")
         lines.append(f"    text = {lua_string(p['text'])},")
         lines.append("  },")
     lines.append("} }")
@@ -162,6 +218,11 @@ def run_once(args):
                   "date": int(time.time()), "url": "", "text": text}]
     else:
         posts = fetch_tracker(args.region)
+        if getattr(args, "wowhead", True):
+            try:
+                posts += fetch_wowhead([args.wowhead_feed] if getattr(args, "wowhead_feed", "") else None)
+            except Exception as e:       # optional: never stop the Blizzard part for it
+                print(f"  Wowhead skipped: {e}")
     added, total = write_news(args.addon_dir, posts)
     stamp = datetime.now().strftime("%H:%M")
     print(f"[{stamp}] {len(posts)} matching post(s), {added} new. NewsData.lua now holds {total}.")
@@ -191,6 +252,8 @@ def main():
         args.addon_dir = cp.get("game", "addon_dir", fallback=args.addon_dir).strip() or args.addon_dir
         args.region = cp.get("game", "region", fallback=args.region).strip().lower() or args.region
         args.wtf_dir = cp.get("game", "wtf_dir", fallback="").strip()
+        args.wowhead = cp.get("news", "wowhead", fallback="on").strip().lower() != "off"
+        args.wowhead_feed = cp.get("news", "wowhead_feed", fallback="").strip()
     if not os.path.isdir(args.addon_dir):
         sys.exit(f"Addon folder not found: {args.addon_dir}\nPass --addon-dir with the GoldOracle folder path.")
     while True:

@@ -898,3 +898,22 @@ do
   ns.db.events = {}
   print("game calendar check: ok")
 end
+-- Wowhead articles: read like Blizzard posts, but count a little less
+do
+  ns.db.signals = {}
+  GoldOracle_ExternalNews = { generated = 77, posts = {
+    { id = "wh-abc", title = "Wowhead: Black Lotus Drop Rate Reduced", date = NOW, url = "https://www.wowhead.com/forever/news/x",
+      text = "Black Lotus drop rate reduced.", source = "wowhead" },
+    { id = "eu-1-9", title = "Hotfixes", date = NOW, url = "https://eu.forums.blizzard.com/x",
+      text = "Arcane Crystal drop rate reduced." } } }
+  ns.ProcessExternalNews()
+  local lotus, crystal
+  for _, s in ipairs(ns.db.signals) do
+    if s.name == "Black Lotus" then lotus = s end
+    if s.name == "Arcane Crystal" then crystal = s end
+  end
+  assert(lotus and crystal, "both read")
+  assert(math.abs(lotus.conf - crystal.conf * 0.7) < 1e-9, "Wowhead counts 70%: " .. lotus.conf .. " vs " .. crystal.conf)
+  assert(lotus.src:find("^Wowhead:"), "source shown as Wowhead")
+  print("wowhead weight check: ok")
+end
