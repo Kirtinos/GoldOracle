@@ -65,9 +65,23 @@ repository to be public, and works for players on the same auction house as you.
 Send your friends this (from **Releases → GoldOracle Companion**):
 
 1. Download `GoldOracle.zip` and unpack it into `World of Warcraft\_forever_\Interface\AddOns`, so there's an `AddOns\GoldOracle` folder. Restart the game once.
-2. Download `GoldOracleCompanion.exe`, put it in `AddOns\GoldOracle\tools`, and run it. If Windows warns, click **More info → Run anyway**.
+2. Download `GoldOracleCompanion.exe`, put it anywhere outside the addon folder (the Desktop is fine), and run it. If Windows warns, click **More info → Run anyway**.
 3. That's all. Without a `config.ini` the app is in **Shared** mode: it downloads fresh prices, news and past prices every hour. If it can't find the WoW folder, click **WoW folder…** and pick it.
 4. In game, `/reload` to load new prices. Tick **Start with Windows** to keep it running.
+
+## CurseForge
+
+The CurseForge package is the addon only. `.pkgmeta` leaves out `tools/`, `tests/` and `.github/`, because CurseForge doesn't accept runnable files like `.bat` or `.exe` in addons. The companion stays a download from this repository's Releases.
+
+Keep the companion **outside** the addon folder: the CurseForge app replaces `AddOns\GoldOracle` on every update. The exe finds the addon folder by itself.
+
+Releasing:
+1. Create the project on CurseForge (World of Warcraft → Addon). Set its **Source** link to this repository.
+2. Create a CurseForge API token, and add it to this repository as the secret `CF_API_KEY`.
+3. Put the project ID in both `.toc` files: `## X-Curse-Project-ID: 123456`.
+4. Push a version tag, for example `git tag v0.19.2 && git push origin v0.19.2`. The **CurseForge release** workflow builds the package and uploads it.
+
+An update from the CurseForge app also replaces `MarketData.lua`, `NewsData.lua` and `PastPrices.lua` with empty ones. The companion writes them again on its next update, usually within the hour; then `/reload`.
 
 ## Companion app (v0.19.2)
 
