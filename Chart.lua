@@ -71,6 +71,7 @@ function ns.Chart(parent, opts)
   local c = CreateFrame("Frame", nil, parent)
   c.compact = compact
   c.highDot, c.endDot, c.nowDot, c.vol, c.series, c.seriesOpts, c.usedUmbral = false, false, false, false, false, false, false
+  c.pickDot, c.picked, c.onPick = false, false, false
   c.lines, c.usedLines = {}, 0
   c.rects, c.usedRects = {}, 0
   c.marks, c.usedMarks = {}, 0
@@ -455,6 +456,17 @@ function ns.Chart(parent, opts)
       self.nowDot:Hide()
     end
 
+    -- the moment you clicked
+    if c.picked and not compact and c.picked[1] >= t0 and c.picked[1] <= t1 then
+      local A = col("accent")
+      local px, py = X(c.picked[1]), Y(c.picked[2])
+      seg(px, 0, px, H, { A[1], A[2], A[3], 0.9 }, 1.6)
+      if not self.pickDot then self.pickDot = ns.Dot(self.plot, 12, "accent", "OVERLAY") end
+      self.pickDot:ClearAllPoints(); self.pickDot:SetPoint("CENTER", self.plot, "BOTTOMLEFT", px, py); self.pickDot:Show()
+    elseif self.pickDot then
+      self.pickDot:Hide()
+    end
+
     -- hotfix and blue-post markers (also kept as possible causes of the big moves)
     local causes = {}
     if self.show.events then
@@ -756,6 +768,19 @@ function ns.Chart(parent, opts)
     c.hover = best
   end
   c.Crosshair = function(_, x) crosshair(x) end
+  -- the big move a moment belongs to (from where it started to its peak or dip), if any
+  function c:MoveAt(t)
+    for _, m in ipairs(st.moves or {}) do
+      local from = (m.cause and m.cause.t > m.from[1]) and m.cause.t or m.from[1]
+      if t >= from - 3600 and t <= m.to[1] + 3600 then return m end
+    end
+  end
+  function c:PriceAt(t, back)       -- price at or just before t
+    local h = shown and ns.db.prices[shown.id]
+    local best
+    for _, pt in ipairs(h or {}) do if pt[1] <= t then best = pt else break end end
+    return best
+  end
 
   if compact then
     c.plot:EnableMouse(false)
@@ -768,6 +793,19 @@ function ns.Chart(parent, opts)
     end)
     c.plot:SetScript("OnMouseUp", function(_, button)
       if button == "RightButton" then c:ResetView() end
+      -- a click that didn't move the chart picks that moment (click it again to let go)
+      local x = cursorX()
+      if button == "LeftButton" and drag and drag.x and x and abs(x - drag.x) < 4 and st.pts and st.X and c.onPick then
+        local best, bd
+        for _, pt in ipairs(st.pts) do
+          local d = abs(st.X(pt[1]) - x)
+          if not bd or d < bd then best, bd = pt, d end
+        end
+        if best and c.picked and c.picked[1] == best[1] then best = nil end
+        c.picked = best or false
+        if shown then c:SetForecast(shown, true) end
+        c.onPick(best)
+      end
       drag = nil
     end)
     local function onUpdate()
@@ -978,6 +1016,7 @@ local function buildWindow()
   win.chartCard:SetPoint("TOPLEFT", 12, -178)
   win.chartCard:SetPoint("BOTTOMRIGHT", -266, 78)
   win.chart = ns.Chart(win.chartCard)
+  win.chart.onPick = function(pt) if ns.ChartPicked then ns.ChartPicked(pt) end end
   win.chart:SetPoint("TOPLEFT", 4, -4); win.chart:SetPoint("BOTTOMRIGHT", -4, 4)
   win.side = ns.Panel(win)
   win.side:SetPoint("TOPLEFT", win.chartCard, "TOPRIGHT", 8, 0)
@@ -1057,6 +1096,7 @@ local function fillSide(p)
     s:ClearAllPoints(); s:SetPoint("TOPLEFT", 14, y - 2); s:SetPoint("TOPRIGHT", win.side, "TOPRIGHT", -14, y - 2); s:Show()
     y = y - 12
   end
+  win.hMoving:SetText("What's moving it"); win.hComing:SetText("Coming up"); win.hTrades:SetText("Your trades")
   place(win.hMoving)
   local n = 0
   for _, r in ipairs(p.reasons or {}) do
@@ -1088,6 +1128,86 @@ local function fillSide(p)
   end
   if #tr == 0 then row("—", "muted", C.muted .. "You haven't traded it yet.|r") end
   for i = ri + 1, #win.rows do win.rows[i]:Hide() end
+  win.hint:SetText("click: that moment · scroll: zoom · drag: move · right-click: reset")
+end
+
+-- The side panel for one moment you clicked on the chart: the price then, how it had moved,
+-- the move it was part of and its likely cause, what happened around then, and your trades.
+local function fillMoment(p, pt)
+  local C = ns.C
+  local y, ri = -12, 0
+  local W = win.side:GetWidth() or 240
+  local t = pt[1]
+  local function place(fs, text)
+    fs:SetText(text); fs:ClearAllPoints(); fs:SetPoint("TOPLEFT", 14, y); fs:Show(); y = y - 22
+  end
+  local function row(badge, role, text)
+    ri = ri + 1
+    local r = win.rows[ri]
+    if not r then return end
+    r:ClearAllPoints(); r:SetPoint("TOPLEFT", 14, y); r:SetWidth(W - 28)
+    r:Set(badge, role, text)
+    y = y - r:GetHeight() - 5
+  end
+  local function sep(i)
+    local s = win.seps[i]
+    s:ClearAllPoints(); s:SetPoint("TOPLEFT", 14, y - 2); s:SetPoint("TOPRIGHT", win.side, "TOPRIGHT", -14, y - 2); s:Show()
+    y = y - 12
+  end
+  local function pctRow(label, a, b, what)
+    if not (a and b and b > 0) then return end
+    local d = a / b - 1
+    row(label, d >= 0 and "good" or "bad", string.format("%s%+.0f%%|r %s", d >= 0 and C.good or C.bad, d * 100, what))
+  end
+  place(win.hMoving, date("%a %d %b · %H:%M", t))
+  row("price", "accent", C.text .. ns.Money(pt[2]) .. "|r" .. (pt[3] and (C.muted .. "  · " .. pt[3] .. " listed|r") or ""))
+  local before = win.chart:PriceAt(t - 86400)
+  pctRow("24 h", pt[2], before and before[2], C.muted .. "since the day before|r")
+  pctRow("now", p.cur, pt[2], C.muted .. "from then to now|r")
+  local m = win.chart:MoveAt(t)
+  if m then
+    local why = m.cause and (m.cause.why or m.cause.label) or nil
+    if why and #why > 60 then why = why:sub(1, 59) .. "…" end
+    row(m.dir > 0 and "rise" or "fall", m.dir > 0 and "good" or "bad", string.format("%s%+.0f%%|r %s", m.dir > 0 and C.good or C.bad,
+      m.pct * 100, why and ("likely: " .. why) or (C.muted .. "no hotfix or event found for it|r")))
+  end
+  sep(1)
+  place(win.hComing, "Around then")
+  local n, lname = 0, p.name and string.lower(p.name)
+  for _, sg in ipairs(ns.db.signals or {}) do
+    local mine = (sg.id and sg.id == p.id) or (not sg.id and lname and sg.name and string.lower(sg.name) == lname)
+    if mine and sg.t and math.abs(sg.t - t) <= 2 * DAY and n < 3 then
+      n = n + 1
+      row(date("%b %d", sg.t), sg.kind == "announce" and "accent2" or "accent", (sg.reason or "change") .. C.muted .. " · " .. (sg.src or "") .. "|r")
+    end
+  end
+  for _, ev in ipairs(ns.db.events or {}) do
+    if n < 4 and ev.t - DAY <= t and (ev.endT or ev.t) + DAY >= t then
+      n = n + 1
+      row(date("%b %d", ev.t), "muted", ev.name .. (ev.endT and (C.muted .. " · until " .. date("%b %d", ev.endT) .. "|r") or ""))
+    end
+  end
+  if n == 0 then row("—", "muted", C.muted .. "No hotfixes, posts or events within 2 days.|r") end
+  sep(2)
+  place(win.hTrades, "Your trades then")
+  local k = 0
+  for _, e in ipairs(ns.db.ledger and ns.db.ledger.events or {}) do
+    local same = (e.id and e.id == p.id) or (lname and e.name and string.lower(e.name) == lname)
+    if k < 2 and same and (e.type == "sold" or e.type == "bought") and math.abs((e.t or 0) - t) <= DAY then
+      k = k + 1
+      local each = ((e.type == "sold" and e.net or e.cost) or 0) / max(1, e.qty or 1)
+      row(e.type == "sold" and "Sold" or "Bought", e.type == "sold" and "bad" or "good",
+        string.format("%d × %s %s· %s|r", e.qty or 1, ns.Money(each), C.muted, date("%b %d %H:%M", e.t or 0)))
+    end
+  end
+  if k == 0 then row("—", "muted", C.muted .. "None within a day.|r") end
+  for i = ri + 1, #win.rows do win.rows[i]:Hide() end
+  win.hint:SetText("click the same moment again (or another item) to go back · right-click: reset")
+end
+
+function ns.ChartPicked(pt)          -- a click on the big chart: that moment, or back
+  if not win or not win.p then return end
+  if pt then fillMoment(win.p, pt) else fillSide(win.p) end
 end
 
 function ns.ShowChart(p, keepView)
@@ -1165,9 +1285,10 @@ function ns.ShowChart(p, keepView)
   win.p = p
   win:Show(); ns.FocusWindow(win)          -- a new item also brings the chart to the front
   if win.Raise then win:Raise() end
+  if not keepView then win.chart.picked = false end
   win.chart:SetForecast(p, keepView)
   if not keepView then win.range:Select(nil) end
-  fillSide(p)
+  if win.chart.picked then fillMoment(p, win.chart.picked) else fillSide(p) end
   -- legend, footer
   local A, B, M = C.accent, C.accent2, C.muted
   local fcC = (p.pct or 0) <= -0.04 and C.bad or ((p.pct or 0) >= 0.04 and C.good or C.text)

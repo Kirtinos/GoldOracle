@@ -97,6 +97,13 @@ do
   ns.ClearCache()
   ns.ShowChart(ns.Predict(id)); SETTLE(); ns.ShowChart(ns.Predict(id))
   DUMP(OUT .. "/chart-moves" .. suffix .. ".json", { GoldOracleChart })
+  -- click the peak: the side panel shows that moment
+  local peak
+  for _, pt in ipairs(ns.db.prices[id]) do if not peak or pt[2] > peak[2] then peak = pt end end
+  GoldOracleChart.chart.picked = peak
+  ns.ShowChart(ns.Predict(id), true); ns.ChartPicked(peak); SETTLE()
+  DUMP(OUT .. "/chart-moment" .. suffix .. ".json", { GoldOracleChart })
+  GoldOracleChart.chart.picked = false
   GoldOracleChart:Hide()
 end
 -- Operations with deals
