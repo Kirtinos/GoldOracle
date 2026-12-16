@@ -302,7 +302,7 @@ end
 -- Overview (by category, like a bank statement summary), Transactions (every change to your
 -- gold), Auction items (what sold, for how much, and what it cost you). Net worth chart below.
 local win, tiles, views, view, range = nil, {}, {}, "overview", 7
-local ovCards, txList, itemList, invList, invNote, chart, chartCard, periodSeg, viewSeg, dropdown
+local ovCards, txList, itemList, invList, invNote, invTotal, chart, chartCard, periodSeg, viewSeg, dropdown
 
 local function money(c, sign)
   if not c then return "-" end
@@ -681,8 +681,11 @@ function ns.RefreshLedgerUI()
   elseif view == "inv" then
     local rows, total, n = invItems(who)
     invList:SetItems(rows, "No bags or banks recorded yet. Open your bags, and your bank once, on each character.")
-    invNote:SetText(string.format("%s%d items · worth|r %s%s|r%s", C.muted, n, C.text, ns.Money(total),
-      who and (C.muted .. "  · " .. who .. " only (net worth card)|r") or (C.muted .. "  · all characters|r")))
+    invNote:SetText(string.format("%s%d items%s|r", C.muted, n, who and (" · " .. who .. " only (net worth card)") or " · all characters"))
+    -- the total, bottom right of the window, a quarter bigger than the body text
+    local file, size, flags = GoldOracleFont_Body:GetFont()
+    if file then invTotal:SetFont(file, math.floor((size or 14) * 1.25 + 0.5), flags or "") end
+    invTotal:SetText(C.muted .. "Inventory worth  |r" .. C.accent .. ns.Money(total) .. "|r")
   else itemList:SetItems(itemItems(), "No auction sales yet. Open your mailbox after auctions sell, expire or are won.") end
   -- chart
   local weekAgo, nowV
@@ -707,7 +710,8 @@ function ns.RefreshLedgerUI()
   local n7 = #ns.MoneyTransactions(ns.Now() - 7 * 86400)
   win.footer:Set({ { dot = "good", text = n7 .. " gold changes recorded this week" },
     { dot = "accent", text = ns.db.money.lastBackup and ("Backup: " .. date("%a %H:%M", ns.db.money.lastBackup)) or "Backups by the companion" } },
-    HINTS[view])
+    view == "inv" and "" or HINTS[view])
+  invTotal:SetShown(view == "inv")
 end
 
 -- for tests and slash commands
@@ -778,6 +782,8 @@ function ns.ToggleLedger()
     local inv = CreateFrame("Frame", nil, win)
     inv:SetPoint("TOPLEFT", 12, y); inv:SetSize(W - 24, h)
     invNote = ns.Text(inv, "GoldOracleFont_Body"); invNote:SetPoint("TOPLEFT", 4, -2); invNote:SetJustifyH("LEFT")
+    invTotal = ns.Text(win.footer, "GoldOracleFont_Body", "OVERLAY")
+    invTotal:SetPoint("RIGHT", win.footer, "RIGHT", -14, 1); invTotal:SetJustifyH("RIGHT"); invTotal:Hide()
     invList = ns.RowList(inv, 0, -24, W - 24, { rows = math.max(3, rows - 1), icon = true, cols = {
       { key = "name", label = "Item", w = 196 }, { key = "where", label = "Where", w = 214 },
       { key = "qty", label = "Qty", w = 46, justify = "RIGHT" }, { key = "each", label = "Each", w = 88, justify = "RIGHT" },
