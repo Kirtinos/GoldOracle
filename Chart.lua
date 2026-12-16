@@ -389,6 +389,7 @@ function ns.Chart(parent, opts)
     end
 
     -- highest point on screen
+    local highPt, highFs
     if not compact and not series then
       local best
       for _, pt in ipairs(pts) do if pt[1] >= t0 and pt[1] <= t1 and (not best or pt[2] > best[2]) then best = pt end end
@@ -397,6 +398,7 @@ function ns.Chart(parent, opts)
         local hx, hy = X(best[1]), Y(best[2])
         local fs = label("high " .. ns.Money(best[2]), "BOTTOM", hx, hy + 8, "CENTER")
         fs:SetTextColor(good[1], good[2], good[3])
+        highPt, highFs = best, fs
         if not self.highDot then self.highDot = ns.Dot(self.plot, 7, "good", "OVERLAY") end
         self.highDot:ClearAllPoints(); self.highDot:SetPoint("CENTER", self.plot, "BOTTOMLEFT", hx, hy); self.highDot:Show()
       end
@@ -453,7 +455,8 @@ function ns.Chart(parent, opts)
       self.nowDot:Hide()
     end
 
-    -- hotfix and blue-post markers
+    -- hotfix and blue-post markers (also kept as possible causes of the big moves)
+    local causes = {}
     if self.show.events then
       local name = p.name and string.lower(p.name)
       for _, s in ipairs(series and {} or ns.db.signals) do
@@ -466,6 +469,8 @@ function ns.Chart(parent, opts)
           if s.line then body[#body + 1] = s.line end
           marker(X(s.t), H, role, date("%d %b", s.t) .. ": " .. (s.reason or "change"), body, url, s.src,
             s.kind == "announce" and "Blue post" or "Hotfix")
+          causes[#causes + 1] = { t = s.t, dir = s.dir, role = role, label = s.kind == "announce" and "blue post" or "hotfix",
+            why = s.reason }
         end
       end
       -- calendar events in the window (the weekly reset is left out: it's every week)
@@ -475,6 +480,100 @@ function ns.Chart(parent, opts)
           if ev.line then body[#body + 1] = ev.line end
           local short = ev.name and (#ev.name > 14 and (ev.name:sub(1, 13) .. "…") or ev.name)
           marker(X(ev.t), H, "muted", date("%d %b", ev.t) .. ": " .. ev.name, body, ev.url, ev.name, short)
+        end
+        if ev.t <= t1 and (ev.endT or ev.t) >= t0 and ev.t <= now then
+          causes[#causes + 1] = { t = ev.t, endT = ev.endT, role = "muted", label = ev.name, why = ev.name }
+        end
+      end
+    end
+
+    -- Big moves and what probably caused them: each rise or fall of 12% or more on screen
+    -- is matched with the hotfix, post or event closest to where it started (from 2 days
+    -- before the move up to its turn). A dashed line joins the event to the peak or dip,
+    -- and a pill there says how big the move was and why.
+    st.moves = {}
+    if not compact and not series and self.show.events then
+      local vis = {}
+      for _, pt in ipairs(pts) do if pt[1] >= t0 and pt[1] <= min(now, t1) then vis[#vis + 1] = pt end end
+      local TH = 0.12
+      local moves = {}
+      if #vis >= 4 then
+        local lo, hi = vis[1], vis[1]
+        local dir, start, ext = 0, nil, nil
+        for i = 2, #vis do
+          local v = vis[i]
+          if dir == 0 then
+            if v[2] < lo[2] then lo = v end
+            if v[2] > hi[2] then hi = v end
+            if v[2] >= lo[2] * (1 + TH) and lo[1] < v[1] then dir, start, ext = 1, lo, v
+            elseif v[2] <= hi[2] * (1 - TH) and hi[1] < v[1] then dir, start, ext = -1, hi, v end
+          elseif dir == 1 then
+            if v[2] > ext[2] then ext = v
+            elseif v[2] <= ext[2] * (1 - TH) then moves[#moves + 1] = { from = start, to = ext, dir = 1 }; dir, start, ext = -1, ext, v end
+          else
+            if v[2] < ext[2] then ext = v
+            elseif v[2] >= ext[2] * (1 + TH) then moves[#moves + 1] = { from = start, to = ext, dir = -1 }; dir, start, ext = 1, ext, v end
+          end
+        end
+        if dir ~= 0 then moves[#moves + 1] = { from = start, to = ext, dir = dir } end
+      end
+      for _, m in ipairs(moves) do m.pct = m.to[2] / m.from[2] - 1 end
+      table.sort(moves, function(a, b) return abs(a.pct) > abs(b.pct) end)
+      local function priceAt(t)
+        for i = 2, #pts do
+          if pts[i][1] >= t then
+            local a, b = pts[i - 1], pts[i]
+            local f = (b[1] > a[1]) and (t - a[1]) / (b[1] - a[1]) or 0
+            return a[2] + (b[2] - a[2]) * max(0, min(1, f))
+          end
+        end
+        return pts[#pts][2]
+      end
+      for i = 1, min(3, #moves) do
+        local m = moves[i]
+        if abs(m.pct) >= TH then
+          local best, bestD
+          for _, cz in ipairs(causes) do
+            local agrees = not cz.dir or cz.dir == 0 or (cz.dir > 0) == (m.dir > 0)
+            local fits = cz.t <= m.to[1] and (cz.endT or cz.t) >= m.from[1] - 2 * DAY
+            if agrees and fits then
+              local d = abs(cz.t - m.from[1])
+              if not bestD or d < bestD then best, bestD = cz, d end
+            end
+          end
+          m.cause = best
+          local mx, my = X(m.to[1]), Y(m.to[2])
+          local role = m.dir > 0 and "good" or "bad"
+          local rc = col(role)
+          if best and best.t > m.from[1] then                 -- what moved after the cause
+            local base = priceAt(best.t)
+            if base > 0 then m.pct = m.to[2] / base - 1 end
+          end
+          local text = string.format("%+.0f%%", m.pct * 100)
+          if best then
+            -- a soft band from the cause to the peak or dip ties the two together
+            local ex = X(max(t0, best.t))
+            if mx > ex then rect(self.plot, ex, 0, mx - ex, H, { rc[1], rc[2], rc[3], 0.10 }, { rc[1], rc[2], rc[3], 0.02 }, 1) end
+            local name = best.label
+            if #name > 16 then name = name:sub(1, 15) .. "…" end
+            text = text .. " · " .. name
+          end
+          if highPt and highPt == m.to and highFs then              -- the pill replaces "high ..."
+            highFs:SetText(""); text = ns.Money(m.to[2]) .. " · " .. text
+          end
+          -- above a peak / below a dip; beside it when that would hit the flags or the bottom
+          local fill, border = { rc[1], rc[2], rc[3], 0.16 }, { rc[1], rc[2], rc[3], 0.55 }
+          local px = max(60, min(W - 60, mx))
+          if m.dir > 0 and my + 34 < H - 22 then
+            pill(text, "BOTTOM", px, my + 10, fill, role, border)
+          elseif m.dir < 0 and my - 34 > 24 then
+            pill(text, "TOP", px, my - 10, fill, role, border)
+          elseif mx < W - 170 then
+            pill(text, "LEFT", mx + 12, my, fill, role, border)
+          else
+            pill(text, "RIGHT", mx - 12, my, fill, role, border)
+          end
+          st.moves[#st.moves + 1] = m
         end
       end
     end
@@ -624,7 +723,20 @@ function ns.Chart(parent, opts)
       if so.tip then for _, l in ipairs(so.tip(best) or {}) do lines[#lines + 1] = l end end
     else
       lines[#lines + 1] = M .. "price|r  " .. ns.Money(best[2])
-      if best[3] then lines[#lines + 1] = M .. "listed|r  " .. best[3] end
+      if best[3] then lines[#lines + 1] = M .. "listed|r  " .. ns.C.text .. best[3] .. "|r" end
+      for _, m in ipairs(st.moves or {}) do
+        if m.to == best then
+          lines[#lines + 1] = string.format("%s%s|r %s%+.0f%% since %s|r", M, m.dir > 0 and "rise" or "fall",
+            m.dir > 0 and ns.C.good or ns.C.bad, m.pct * 100, date("%d %b", m.cause and m.cause.t > m.from[1] and m.cause.t or m.from[1]))
+          if m.cause then
+            local why = m.cause.why or m.cause.label
+            if #why > 46 then why = why:sub(1, 45) .. "…" end
+            lines[#lines + 1] = M .. "likely|r  " .. why .. M .. " (" .. date("%d %b", m.cause.t) .. ")|r"
+          else
+            lines[#lines + 1] = M .. "no hotfix or event found for it|r"
+          end
+        end
+      end
       local cur = shown and shown.cur
       if cur and cur > 0 then
         local d = best[2] / cur - 1
@@ -635,7 +747,7 @@ function ns.Chart(parent, opts)
     c.crossText:SetSpacing(2)
     local tw = max(c.tip.head:GetStringWidth() or 100, c.crossText:GetStringWidth() or 100) + 22
     local th = (c.tip.head:GetStringHeight() or 14) + (c.crossText:GetStringHeight() or 40) + 20
-    c.tip:SetSize(tw, min(th, 120))
+    c.tip:SetSize(tw, min(th, 170))
     local right = px > st.W / 2
     c.tip:ClearAllPoints()
     local ty = (py > st.H / 2) and (py - 16) or (py + 16 + th)
@@ -673,6 +785,12 @@ function ns.Chart(parent, opts)
     end
     c.plot:SetScript("OnEnter", function() c.plot:SetScript("OnUpdate", onUpdate) end)
     c.plot:SetScript("OnLeave", function() crosshair(nil); if not drag then c.plot:SetScript("OnUpdate", nil) end end)
+    -- hovering the "listed" bars shows the same read-out, with how many were listed
+    c.vol:EnableMouse(true)
+    c.vol:SetScript("OnEnter", function()
+      c.vol:SetScript("OnUpdate", function() if c.vol:IsMouseOver() then crosshair(cursorX()) end end)
+    end)
+    c.vol:SetScript("OnLeave", function() c.vol:SetScript("OnUpdate", nil); crosshair(nil) end)
   end
 
   c:SetScript("OnSizeChanged", function(self) if shown then self:SetForecast(shown, true) end end)

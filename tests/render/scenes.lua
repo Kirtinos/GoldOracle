@@ -77,6 +77,28 @@ ns.ShowChart(ns.Predict(13463))
 SETTLE(); ns.ShowChart(ns.Predict(13463))
 DUMP(OUT .. "/chart" .. suffix .. ".json", { GoldOracleChart })
 GoldOracleChart:Hide()
+-- a spike after a hotfix and a dip during a holiday: the chart links each move to its cause
+do
+  local id = 8836          -- Arthas' Tears
+  local h = {}
+  for i = 28, 0, -1 do
+    local d = 14 - i / 2
+    local v = 13000
+    if d >= 6.5 and d <= 9 then v = 13000 + (d - 6.5) / 2.5 * 10500 end       -- climbs after the hotfix
+    if d > 9 and d <= 10 then v = 23500 - (d - 9) * 11000 end                -- falls back
+    if d > 10.5 and d <= 12 then v = 12500 - (d - 10.5) / 1.5 * 3800 end     -- holiday glut
+    if d > 12 then v = 8700 + (d - 12) * 2300 end
+    h[#h + 1] = { now - i * DAY / 2, math.floor(v * (0.985 + math.random() * 0.03)), math.random(200, 600) }
+  end
+  ns.db.prices[id] = h
+  table.insert(ns.db.signals, { id = id, name = "Arthas' Tears", kind = "craft", dir = 1, mag = 0.2, conf = 0.8,
+    reason = "Flask of Supreme Power now needs more of it", src = "2026-12-08 hotfix", t = now - 6.6 * DAY })
+  table.insert(ns.db.events, { name = "Gift-giving weekend", t = now - 3.6 * DAY, endT = now - 2 * DAY, kind = "holiday" })
+  ns.ClearCache()
+  ns.ShowChart(ns.Predict(id)); SETTLE(); ns.ShowChart(ns.Predict(id))
+  DUMP(OUT .. "/chart-moves" .. suffix .. ".json", { GoldOracleChart })
+  GoldOracleChart:Hide()
+end
 -- Operations with deals
 ns.deals = {
   { id = 13468, name = "Black Lotus", kind = "resale", qty = 2, maxUnit = 315000, relist = 421000, profit = 94000, roi = 0.30, days = 0.4, score = 9, cost = 630000 },
