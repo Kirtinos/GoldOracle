@@ -912,6 +912,7 @@ local function sideRow(parent)
   r.badge.text = ns.Text(r.badge, "GoldOracleFont_Small"); r.badge.text:SetPoint("CENTER")
   r.text = ns.Text(r, "GoldOracleFont_Body"); r.text:SetPoint("TOPLEFT", 62, 0); r.text:SetPoint("TOPRIGHT", 0, 0)
   r.text:SetJustifyH("LEFT"); r.text:SetSpacing(1)
+  if r.text.SetMaxLines then pcall(r.text.SetMaxLines, r.text, 2) end   -- longer text ends in "..."
   function r:Set(badge, role, text)
     self.badge.text:SetText(badge)
     local c = col(role)
@@ -1022,15 +1023,38 @@ local function buildWindow()
   win.side:SetPoint("TOPLEFT", win.chartCard, "TOPRIGHT", 8, 0)
   win.side:SetPoint("BOTTOMRIGHT", -12, 78)
   win.sideParts = {}
+  -- the side panel's content scrolls (mouse wheel) when it's longer than the panel
+  local sc = CreateFrame("ScrollFrame", nil, win.side)
+  sc:SetPoint("TOPLEFT", 0, -4); sc:SetPoint("BOTTOMRIGHT", 0, 6)
+  local body = CreateFrame("Frame", nil, sc)
+  body:SetSize(240, 400)
+  sc:SetScrollChild(body)
+  sc:EnableMouseWheel(true)
+  sc:SetScript("OnMouseWheel", function(self, delta)
+    local maxS = max(0, (body:GetHeight() or 0) - (self:GetHeight() or 0))
+    self:SetVerticalScroll(max(0, min(maxS, (self:GetVerticalScroll() or 0) - delta * 40)))
+    if win.UpdateThumb then win:UpdateThumb() end
+  end)
+  local thumb = CreateFrame("Frame", nil, win.side)
+  thumb:SetWidth(4)
+  thumb.box = ns.Box(thumb, { radius = 2, fill = "muted" })
+  function win:UpdateThumb()
+    local viewH, fullH = sc:GetHeight() or 0, body:GetHeight() or 0
+    if fullH <= viewH + 2 or viewH <= 0 then thumb:Hide(); return end
+    local h = max(24, viewH * viewH / fullH)
+    local top = (sc:GetVerticalScroll() or 0) / (fullH - viewH) * (viewH - h)
+    thumb:ClearAllPoints(); thumb:SetPoint("TOPRIGHT", win.side, "TOPRIGHT", -4, -4 - top); thumb:SetHeight(h); thumb:Show()
+  end
+  win.sideScroll, win.sideBody = sc, body
   local function head(text)
-    local fs = ns.Text(win.side, "GoldOracleFont_Label"); fs:SetText(text); return fs
+    local fs = ns.Text(body, "GoldOracleFont_Label"); fs:SetText(text); return fs
   end
   win.hMoving, win.hComing, win.hTrades = head("What's moving it"), head("Coming up"), head("Your trades")
   win.rows = {}
-  for i = 1, 9 do win.rows[i] = sideRow(win.side) end
+  for i = 1, 14 do win.rows[i] = sideRow(body) end
   win.seps = {}
   for i = 1, 2 do
-    local s = win.side:CreateTexture(nil, "ARTWORK"); s:SetHeight(1); win.seps[i] = s
+    local s = body:CreateTexture(nil, "ARTWORK"); s:SetHeight(1); win.seps[i] = s
   end
   local so = { Paint = function() for _, s in ipairs(win.seps) do s:SetColorTexture(unpack(ns.Skin.line)) end end }
   ns.Painted(so); so.Paint()
@@ -1080,20 +1104,21 @@ local function fillSide(p)
   local y = -12
   local ri = 0
   local W = win.side:GetWidth() or 240
+  win.sideBody:SetWidth(W)
   local function place(fs)
     fs:ClearAllPoints(); fs:SetPoint("TOPLEFT", 14, y); fs:Show(); y = y - 22
   end
   local function row(badge, role, text)
     ri = ri + 1
     local r = win.rows[ri]
-    if not r then return end
+    if not r then r = sideRow(win.sideBody); win.rows[ri] = r end
     r:ClearAllPoints(); r:SetPoint("TOPLEFT", 14, y); r:SetWidth(W - 28)
     r:Set(badge, role, text)
     y = y - r:GetHeight() - 5
   end
   local function sep(i)
     local s = win.seps[i]
-    s:ClearAllPoints(); s:SetPoint("TOPLEFT", 14, y - 2); s:SetPoint("TOPRIGHT", win.side, "TOPRIGHT", -14, y - 2); s:Show()
+    s:ClearAllPoints(); s:SetPoint("TOPLEFT", 14, y - 2); s:SetPoint("TOPRIGHT", win.sideBody, "TOPRIGHT", -14, y - 2); s:Show()
     y = y - 12
   end
   win.hMoving:SetText("What's moving it"); win.hComing:SetText("Coming up"); win.hTrades:SetText("Your trades")
@@ -1128,7 +1153,10 @@ local function fillSide(p)
   end
   if #tr == 0 then row("—", "muted", C.muted .. "You haven't traded it yet.|r") end
   for i = ri + 1, #win.rows do win.rows[i]:Hide() end
-  win.hint:SetText("click: that moment · scroll: zoom · drag: move · right-click: reset")
+  win.sideBody:SetHeight(-y + 10)
+  win.sideScroll:SetVerticalScroll(0)
+  win:UpdateThumb()
+  win.hint:SetText("click: that moment · scroll: zoom · drag: move")
 end
 
 -- The side panel for one moment you clicked on the chart: the price then, how it had moved,
@@ -1138,20 +1166,22 @@ local function fillMoment(p, pt)
   local y, ri = -12, 0
   local W = win.side:GetWidth() or 240
   local t = pt[1]
+  win.sideBody:SetWidth(W)
   local function place(fs, text)
-    fs:SetText(text); fs:ClearAllPoints(); fs:SetPoint("TOPLEFT", 14, y); fs:Show(); y = y - 22
+    fs:SetText(text)
+    fs:ClearAllPoints(); fs:SetPoint("TOPLEFT", 14, y); fs:Show(); y = y - 22
   end
   local function row(badge, role, text)
     ri = ri + 1
     local r = win.rows[ri]
-    if not r then return end
+    if not r then r = sideRow(win.sideBody); win.rows[ri] = r end
     r:ClearAllPoints(); r:SetPoint("TOPLEFT", 14, y); r:SetWidth(W - 28)
     r:Set(badge, role, text)
     y = y - r:GetHeight() - 5
   end
   local function sep(i)
     local s = win.seps[i]
-    s:ClearAllPoints(); s:SetPoint("TOPLEFT", 14, y - 2); s:SetPoint("TOPRIGHT", win.side, "TOPRIGHT", -14, y - 2); s:Show()
+    s:ClearAllPoints(); s:SetPoint("TOPLEFT", 14, y - 2); s:SetPoint("TOPRIGHT", win.sideBody, "TOPRIGHT", -14, y - 2); s:Show()
     y = y - 12
   end
   local function pctRow(label, a, b, what)
@@ -1161,9 +1191,6 @@ local function fillMoment(p, pt)
   end
   place(win.hMoving, date("%a %d %b · %H:%M", t))
   row("price", "accent", C.text .. ns.Money(pt[2]) .. "|r" .. (pt[3] and (C.muted .. "  · " .. pt[3] .. " listed|r") or ""))
-  local before = win.chart:PriceAt(t - 86400)
-  pctRow("24 h", pt[2], before and before[2], C.muted .. "since the day before|r")
-  pctRow("now", p.cur, pt[2], C.muted .. "from then to now|r")
   local m = win.chart:MoveAt(t)
   if m then
     local why = m.cause and (m.cause.why or m.cause.label) or nil
@@ -1171,6 +1198,9 @@ local function fillMoment(p, pt)
     row(m.dir > 0 and "rise" or "fall", m.dir > 0 and "good" or "bad", string.format("%s%+.0f%%|r %s", m.dir > 0 and C.good or C.bad,
       m.pct * 100, why and ("likely: " .. why) or (C.muted .. "no hotfix or event found for it|r")))
   end
+  local before = win.chart:PriceAt(t - 86400)
+  pctRow("24 h", pt[2], before and before[2], C.muted .. "since the day before|r")
+  pctRow("now", p.cur, pt[2], C.muted .. "from then to now|r")
   sep(1)
   place(win.hComing, "Around then")
   local n, lname = 0, p.name and string.lower(p.name)
@@ -1178,11 +1208,12 @@ local function fillMoment(p, pt)
     local mine = (sg.id and sg.id == p.id) or (not sg.id and lname and sg.name and string.lower(sg.name) == lname)
     if mine and sg.t and math.abs(sg.t - t) <= 2 * DAY and n < 3 then
       n = n + 1
-      row(date("%b %d", sg.t), sg.kind == "announce" and "accent2" or "accent", (sg.reason or "change") .. C.muted .. " · " .. (sg.src or "") .. "|r")
+      local src = sg.src and #sg.src <= 18 and (C.muted .. " · " .. sg.src .. "|r") or ""
+      row(date("%b %d", sg.t), sg.kind == "announce" and "accent2" or "accent", (sg.reason or "change") .. src)
     end
   end
   for _, ev in ipairs(ns.db.events or {}) do
-    if n < 4 and ev.t - DAY <= t and (ev.endT or ev.t) + DAY >= t then
+    if n < 3 and ev.t - DAY <= t and (ev.endT or ev.t) + DAY >= t then
       n = n + 1
       row(date("%b %d", ev.t), "muted", ev.name .. (ev.endT and (C.muted .. " · until " .. date("%b %d", ev.endT) .. "|r") or ""))
     end
@@ -1202,7 +1233,10 @@ local function fillMoment(p, pt)
   end
   if k == 0 then row("—", "muted", C.muted .. "None within a day.|r") end
   for i = ri + 1, #win.rows do win.rows[i]:Hide() end
-  win.hint:SetText("click the same moment again (or another item) to go back · right-click: reset")
+  win.sideBody:SetHeight(-y + 10)
+  win.sideScroll:SetVerticalScroll(0)
+  win:UpdateThumb()
+  win.hint:SetText("click it again: back · right-click: reset")
 end
 
 function ns.ChartPicked(pt)          -- a click on the big chart: that moment, or back

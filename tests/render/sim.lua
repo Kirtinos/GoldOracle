@@ -390,3 +390,8 @@ function DUMP(path, roots)
 end
 RUN_TIMERS = runTimers
 CORE = core
+
+-- scroll frames: the child sits at the top, moved up by the scroll offset (no clipping here)
+function R:SetScrollChild(c) self._child = c; c:ClearAllPoints(); c:SetPoint("TOPLEFT", self, "TOPLEFT", 0, self._vs or 0) end
+function R:GetVerticalScroll() return self._vs or 0 end
+function R:SetVerticalScroll(v) self._vs = v; if self._child then self._child:ClearAllPoints(); self._child:SetPoint("TOPLEFT", self, "TOPLEFT", 0, v) end end

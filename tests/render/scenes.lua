@@ -103,6 +103,9 @@ do
   GoldOracleChart.chart.picked = peak
   ns.ShowChart(ns.Predict(id), true); ns.ChartPicked(peak); SETTLE()
   DUMP(OUT .. "/chart-moment" .. suffix .. ".json", { GoldOracleChart })
+  GoldOracleChart:SetSize(760, 520); ns.ShowChart(ns.Predict(id), true); ns.ChartPicked(peak); SETTLE()
+  DUMP(OUT .. "/chart-moment-small" .. suffix .. ".json", { GoldOracleChart })
+  GoldOracleChart:SetSize(900, 610)
   GoldOracleChart.chart.picked = false
   GoldOracleChart:Hide()
 end
