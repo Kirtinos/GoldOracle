@@ -84,7 +84,7 @@ jobs:
         run: |
           ls out/MarketData.lua >/dev/null 2>&1 || { echo "nothing to publish"; exit 0; }
           gh release view data --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create data --repo "$GITHUB_REPOSITORY" --title "GoldOracle shared data" \
+            gh release create data --repo "$GITHUB_REPOSITORY" --title "GoldOracle shared data" --latest=false \
               --notes "Updated every hour. GoldOracleCompanion.exe downloads these for you; no keys needed."
           gh release upload data out/MarketData.lua out/NewsData.lua out/PastPrices.lua --repo "$GITHUB_REPOSITORY" --clobber
         continue-on-error: true

@@ -31,3 +31,4 @@ jobs:
           gh release view companion >/dev/null 2>&1 || \
             gh release create companion --title "GoldOracle Companion" --notes "GoldOracle.zip: the addon. GoldOracleCompanion.exe: keeps its prices up to date."
           gh release upload companion GoldOracle.zip --clobber
+          gh release edit companion --latest

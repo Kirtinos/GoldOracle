@@ -70,3 +70,4 @@ jobs:
             gh release create companion --title "GoldOracle Companion" --notes "Windows app for the companion. Put GoldOracleCompanion.exe in the addon's tools folder and run it."
           }
           gh release upload companion tools/dist/GoldOracleCompanion.exe --clobber
+          gh release edit companion --latest      # friends land on the downloads, not the data files
