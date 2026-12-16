@@ -20,7 +20,11 @@ import shutil
 import sys
 import time
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+# Inside GoldOracleCompanion.exe, __file__ points into a temporary folder: use the exe's folder
+# (the addon's tools folder), and the copy of config.example.ini packed into the exe.
+FROZEN = getattr(sys, "frozen", False)
+HERE = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
+BUNDLE = getattr(sys, "_MEIPASS", HERE)
 DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "GoldOracle")
 CONFIG = os.path.join(DATA_DIR, "config.ini")
 LEGACY_CONFIG = os.path.join(HERE, "config.ini")
@@ -43,6 +47,8 @@ def find_config(explicit=None):
             print(f"Moved your config.ini to {CONFIG} so addon updates can't delete it.")
         else:
             example = os.path.join(HERE, "config.example.ini")
+            if not os.path.exists(example):
+                example = os.path.join(BUNDLE, "config.example.ini")
             shutil.copy2(example, CONFIG)
             print(f"Created {CONFIG}. Fill in your Battle.net client ID and secret, then run this again.")
             if sys.platform.startswith("win"):

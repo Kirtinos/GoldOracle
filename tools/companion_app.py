@@ -1,0 +1,353 @@
+"""
+GoldOracle Companion: the hourly update (news, past prices, auction data) in a small window
+instead of a console. Built into GoldOracleCompanion.exe by .github/workflows/build-companion.yml;
+also runs as a plain script: python companion_app.py
+
+Put the exe in the addon's tools folder (next to fetch_auctions.py) and run it. Settings stay in
+%LOCALAPPDATA%\\GoldOracle\\config.ini, exactly as with run_companion.bat.
+"""
+import configparser
+import contextlib
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+from tkinter import ttk
+from tkinter.scrolledtext import ScrolledText
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import common  # noqa: E402
+
+APP = "GoldOracle Companion"
+INTERVAL_MIN = 60
+
+# Noir colours (the addon's near-black-and-gold theme)
+BG, CARD, CARD_LINE = "#18120b", "#0d0a06", "#3b2f1c"
+GOLD, TEXT, MUTED = "#f8d36b", "#eee6d6", "#aa9e8c"
+GOOD, BAD = "#8cf09c", "#ff8f87"
+FONT = "Segoe UI"
+
+
+# Running the companion steps -------------------------------------------------------------
+class _QueueWriter:
+    """stdout/stderr of the companion steps go to the log window."""
+    def __init__(self, q):
+        self.q, self.buf = q, ""
+
+    def write(self, s):
+        self.buf += s
+        while "\n" in self.buf:
+            line, self.buf = self.buf.split("\n", 1)
+            self.q.put(("log", line))
+
+    def flush(self):
+        if self.buf:
+            self.q.put(("log", self.buf)); self.buf = ""
+
+
+def run_steps(q, again=False):
+    """News, past prices, auction data: what run_companion.bat runs, one after another."""
+    import fetch_auctions
+    import fetch_news
+    import history_import
+    ok = True
+    steps = [("News", fetch_news.main, []),
+             ("Past prices", history_import.main, ["--again"] if again else []),
+             ("Auction data", fetch_auctions.main, [])]
+    writer = _QueueWriter(q)
+    for name, fn, extra in steps:
+        q.put(("step", name))
+        saved = sys.argv
+        sys.argv = [name] + extra
+        try:
+            with contextlib.redirect_stdout(writer), contextlib.redirect_stderr(writer):
+                fn()
+        except SystemExit as e:                    # the scripts stop with sys.exit on problems
+            if e.code not in (None, 0):
+                ok = False
+                writer.write(f"{name}: {e.code}\n" if isinstance(e.code, str) else f"{name} stopped (code {e.code})\n")
+        except Exception as e:                     # never let one step take the app down
+            ok = False
+            writer.write(f"{name} failed: {e}\n")
+        finally:
+            sys.argv = saved
+            writer.flush()
+    q.put(("done", ok))
+
+
+# Reading the current state --------------------------------------------------------------
+def read_config():
+    cp = configparser.ConfigParser()
+    try:
+        cp.read(common.CONFIG, encoding="utf-8")
+    except configparser.Error:
+        pass
+    g = lambda s, k, d="": cp.get(s, k, fallback=d).strip()
+    return {"addon_dir": g("game", "addon_dir"), "cloud": g("cloud", "enabled", "off").lower() in ("on", "yes", "true", "1")}
+
+
+def market_status(addon_dir):
+    """(generated time, items) from MarketData.lua, or (None, 0)."""
+    path = os.path.join(addon_dir or "", "MarketData.lua")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return None, 0
+    m = re.search(r"generated = (\d+)", text)
+    items = len(re.findall(r"^    \[\d+\] = \{", text, re.M))
+    gen = int(m.group(1)) if m else None
+    return (gen if gen else None), items
+
+
+def ago(t):
+    s = max(0, time.time() - t)
+    if s < 90:
+        return "just now"
+    if s < 3600:
+        return f"{int(s // 60)} min ago"
+    if s < 48 * 3600:
+        return f"{int(s // 3600)} h ago"
+    return f"{int(s // 86400)} days ago"
+
+
+# Start with Windows -------------------------------------------------------------------------
+def startup_file():
+    appdata = os.environ.get("APPDATA", "")
+    return os.path.join(appdata, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "GoldOracle Companion.cmd")
+
+
+def set_startup(on):
+    path = startup_file()
+    if on:
+        target = sys.executable if common.FROZEN else f'"{sys.executable}" "{os.path.abspath(__file__)}"'
+        if common.FROZEN:
+            target = f'"{target}"'
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(f'@echo off\nstart "" {target} --minimized\n')
+    elif os.path.exists(path):
+        os.remove(path)
+
+
+# The window -----------------------------------------------------------------------------------
+class App:
+    def __init__(self, root, demo=False):
+        self.root, self.demo = root, demo
+        self.q = queue.Queue()
+        self.running = False
+        self.next_run = time.time() + (3600 if demo else 2)     # first update right after opening
+        self.last_ok, self.last_run = None, None
+        root.title(APP)
+        root.configure(bg=BG)
+        root.geometry("820x600+10+10" if demo else "820x600")
+        root.minsize(700, 480)
+        self._build()
+        self._tick()
+        self._drain()
+        if demo:
+            self._demo()
+
+    # layout
+    def _card(self, parent, title):
+        f = tk.Frame(parent, bg=CARD, highlightbackground=CARD_LINE, highlightthickness=1)
+        tk.Label(f, text=title.upper(), bg=CARD, fg=MUTED, font=(FONT, 8, "bold")).pack(anchor="w", padx=12, pady=(10, 0))
+        v = tk.Label(f, text="-", bg=CARD, fg=TEXT, font=(FONT, 15, "bold"))
+        v.pack(anchor="w", padx=12)
+        s = tk.Label(f, text="", bg=CARD, fg=MUTED, font=(FONT, 9))
+        s.pack(anchor="w", padx=12, pady=(0, 10))
+        return f, v, s
+
+    def _button(self, parent, text, cmd, primary=False):
+        b = tk.Button(parent, text=text, command=cmd, relief="flat", cursor="hand2", font=(FONT, 10, "bold"),
+                      bg=GOLD if primary else "#2a2114", fg="#201507" if primary else TEXT,
+                      activebackground="#ffe08f" if primary else "#3a2e1b", activeforeground="#201507" if primary else TEXT,
+                      padx=14, pady=6, bd=0, highlightthickness=0)
+        return b
+
+    def _build(self):
+        r = self.root
+        head = tk.Frame(r, bg=BG)
+        head.pack(fill="x", padx=18, pady=(16, 8))
+        tk.Label(head, text="Gold", bg=BG, fg=GOLD, font=("Georgia", 20, "bold")).pack(side="left")
+        tk.Label(head, text="Oracle", bg=BG, fg=TEXT, font=("Georgia", 20, "bold")).pack(side="left")
+        tk.Label(head, text="  companion", bg=BG, fg=MUTED, font=(FONT, 12)).pack(side="left", pady=(6, 0))
+        self.status = tk.Label(head, text="", bg=BG, fg=MUTED, font=(FONT, 10))
+        self.status.pack(side="right")
+        self.dot = tk.Label(head, text="●", bg=BG, fg=GOOD, font=(FONT, 12))
+        self.dot.pack(side="right", padx=(0, 6))
+
+        cards = tk.Frame(r, bg=BG)
+        cards.pack(fill="x", padx=18)
+        for i in range(4):
+            cards.columnconfigure(i, weight=1, uniform="c")
+        c1, self.v_market, self.s_market = self._card(cards, "Market data")
+        c2, self.v_next, self.s_next = self._card(cards, "Next update")
+        c3, self.v_last, self.s_last = self._card(cards, "Last update")
+        c4, self.v_mode, self.s_mode = self._card(cards, "Prices from")
+        for i, c in enumerate((c1, c2, c3, c4)):
+            c.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 8, 0))
+
+        bar = tk.Frame(r, bg=BG)
+        bar.pack(fill="x", padx=18, pady=12)
+        self.b_now = self._button(bar, "Update now", self.update_now, primary=True)
+        self.b_now.pack(side="left")
+        self._button(bar, "Settings", self.open_settings).pack(side="left", padx=(8, 0))
+        self._button(bar, "Data folder", self.open_data).pack(side="left", padx=(8, 0))
+        self._button(bar, "Past prices again", lambda: self.update_now(again=True)).pack(side="left", padx=(8, 0))
+        self.startup = tk.BooleanVar(value=os.path.exists(startup_file()))
+        tk.Checkbutton(bar, text="Start with Windows", variable=self.startup, command=self.toggle_startup,
+                       bg=BG, fg=TEXT, selectcolor=CARD, activebackground=BG, activeforeground=TEXT,
+                       font=(FONT, 10), bd=0, highlightthickness=0).pack(side="right")
+
+        logf = tk.Frame(r, bg=CARD, highlightbackground=CARD_LINE, highlightthickness=1)
+        logf.pack(fill="both", expand=True, padx=18, pady=(0, 10))
+        tk.Label(logf, text="LOG", bg=CARD, fg=MUTED, font=(FONT, 8, "bold")).pack(anchor="w", padx=12, pady=(8, 2))
+        self.log = ScrolledText(logf, bg=CARD, fg=TEXT, insertbackground=TEXT, relief="flat", bd=0,
+                                font=("Consolas", 9), wrap="word", height=12)
+        self.log.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        self.log.tag_config("time", foreground=MUTED)
+        self.log.tag_config("step", foreground=GOLD)
+        self.log.tag_config("bad", foreground=BAD)
+        self.log.tag_config("good", foreground=GOOD)
+        self.log.configure(state="disabled")
+
+        foot = tk.Label(r, text="Leave this open (minimised is fine) while you play. In game: /reload after an update.",
+                        bg=BG, fg=MUTED, font=(FONT, 9))
+        foot.pack(anchor="w", padx=18, pady=(0, 10))
+        self.refresh_cards()
+
+    # log
+    def write(self, line, tag=None):
+        self.log.configure(state="normal")
+        self.log.insert("end", time.strftime("%H:%M  "), "time")
+        if tag is None:
+            low = line.lower()
+            tag = "bad" if ("failed" in low or "error" in low or "not found" in low) else None
+        self.log.insert("end", line + "\n", tag)
+        lines = int(self.log.index("end-1c").split(".")[0])
+        if lines > 2000:
+            self.log.delete("1.0", f"{lines - 2000}.0")
+        self.log.see("end")
+        self.log.configure(state="disabled")
+
+    # actions
+    def update_now(self, again=False):
+        if self.running:
+            return
+        self.running = True
+        self.b_now.configure(text="Updating…", state="disabled")
+        self.write("Update started", "step")
+        threading.Thread(target=run_steps, args=(self.q, again), daemon=True).start()
+
+    def open_settings(self):
+        common.ensure_data_dir()
+        if not os.path.exists(common.CONFIG):
+            self.write("No config.ini yet: press Update now once and it is created.", "bad")
+            return
+        os.startfile(common.CONFIG) if hasattr(os, "startfile") else None
+
+    def open_data(self):
+        path = common.ensure_data_dir()
+        if hasattr(os, "startfile"):
+            os.startfile(path)
+        else:
+            subprocess.Popen(["xdg-open", path])
+
+    def toggle_startup(self):
+        try:
+            set_startup(self.startup.get())
+            self.write("Starts with Windows (minimised)." if self.startup.get() else "No longer starts with Windows.", "good")
+        except OSError as e:
+            self.write(f"Could not change the startup setting: {e}", "bad")
+
+    # state
+    def refresh_cards(self):
+        cfg = read_config()
+        gen, items = market_status(cfg["addon_dir"]) if not self.demo else (time.time() - 12 * 60, 221)
+        self.v_market.configure(text=f"{items} items" if gen else "none yet")
+        self.s_market.configure(text=f"written {ago(gen)}" if gen else "press Update now")
+        self.v_mode.configure(text="GitHub" if (cfg["cloud"] or self.demo) else "Blizzard")
+        self.s_mode.configure(text="hourly, even with the PC off" if (cfg["cloud"] or self.demo) else "while this window is open")
+        if self.last_run:
+            self.v_last.configure(text=time.strftime("%H:%M", time.localtime(self.last_run)),
+                                  fg=GOOD if self.last_ok else BAD)
+            self.s_last.configure(text="all steps worked" if self.last_ok else "a step failed: see the log")
+        else:
+            self.v_last.configure(text="-", fg=TEXT)
+            self.s_last.configure(text="not yet this session")
+
+    def _tick(self):
+        left = self.next_run - time.time()
+        if self.running:
+            self.v_next.configure(text="now")
+            self.s_next.configure(text="updating…")
+            self.status.configure(text="Updating")
+            self.dot.configure(fg=GOLD)
+        else:
+            m = max(0, int(left // 60))
+            self.v_next.configure(text=f"in {m} min" if m >= 1 else "in <1 min")
+            self.s_next.configure(text=f"every {INTERVAL_MIN} minutes")
+            self.status.configure(text="Running")
+            self.dot.configure(fg=GOOD)
+            if left <= 0 and not self.demo:
+                self.update_now()
+        self.root.after(1000, self._tick)
+
+    def _drain(self):
+        try:
+            while True:
+                kind, val = self.q.get_nowait()
+                if kind == "log":
+                    if val.strip():
+                        self.write(val.rstrip())
+                elif kind == "step":
+                    self.write(val, "step")
+                elif kind == "done":
+                    self.running = False
+                    self.last_ok, self.last_run = val, time.time()
+                    self.next_run = time.time() + INTERVAL_MIN * 60
+                    self.b_now.configure(text="Update now", state="normal")
+                    self.write("Update finished. In game: /reload" if val else "Update finished with problems (see above).",
+                               "good" if val else "bad")
+                    self.refresh_cards()
+        except queue.Empty:
+            pass
+        if not self.running and int(time.time()) % 60 == 0:
+            self.refresh_cards()
+        self.root.after(200, self._drain)
+
+    def _demo(self):
+        """Sample state for the build's preview screenshot (no network, nothing written)."""
+        self.last_ok, self.last_run = True, time.time() - 4 * 60
+        self.next_run = time.time() + 56 * 60
+        for line, tag in [("Update started", "step"), ("News", "step"),
+                          ("Wowhead: 15 WoW: Forever article(s)", None), ("23 matching post(s), 0 new. NewsData.lua now holds 24.", None),
+                          ("Past prices", "step"), ("past prices: already downloaded", None),
+                          ("PastPrices.lua written with 57 items.", None), ("Auction data", "step"),
+                          ("cloud: 1 new hourly snapshot(s) from GitHub (newest from 16 Dec 21:08)", None),
+                          ("MarketData.lua written with 221 items. In game: /reload or log in.", None),
+                          ("Update finished. In game: /reload", "good")]:
+            self.write(line, tag)
+        self.refresh_cards()
+
+
+def main():
+    root = tk.Tk()
+    try:
+        icon = os.path.join(common.BUNDLE, "companion.ico")
+        if os.path.exists(icon):
+            root.iconbitmap(icon)
+    except tk.TclError:
+        pass
+    App(root, demo="--demo" in sys.argv)
+    if "--minimized" in sys.argv:
+        root.iconify()
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

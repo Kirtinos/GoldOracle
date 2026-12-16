@@ -56,6 +56,17 @@ On top of that it uses:
 
 A signal's weight halves every 10 days. Use `/go explain <item>` to see the reasons.
 
+## Companion app (v0.19.2)
+
+`GoldOracleCompanion.exe` does the same as `run_companion.bat`, in a window instead of a console:
+
+- **Cards:** market data (items, and how old the file is), next update, last update (worked or not) and where prices come from (GitHub or Blizzard).
+- **Buttons:** Update now, Settings (opens `config.ini`), Data folder, and Past prices again.
+- **Start with Windows:** a tick box; it then starts minimised.
+- **Log:** the same lines the console showed.
+
+Get it from the repository's **Releases → GoldOracle Companion**, and put it in the addon's `tools` folder, next to `fetch_auctions.py`. GitHub builds it from `tools/companion_app.py`. It isn't signed, so Windows may say "Windows protected your PC" the first time: click **More info → Run anyway**. `run_companion.bat` still works if you'd rather not use the exe.
+
 ## Market data setup (Windows, about 10 minutes, once)
 This lets the addon use Blizzard's hourly auction data for the Horde house and
 Blackwater instead of only your own scans. It's needed for sell-through numbers.

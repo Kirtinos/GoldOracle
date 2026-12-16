@@ -5,3 +5,8 @@ market.sqlite
 *.tmp
 tests/render/out/
 tests/lua-host
+tools/dist/
+tools/build/
+tools/*.spec
+tools/companion.ico
+tools/preview.png

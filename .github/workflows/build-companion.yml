@@ -1,0 +1,71 @@
+# Builds GoldOracleCompanion.exe (tools/companion_app.py) on Windows and publishes it on the
+# "companion" release: Releases -> GoldOracle Companion -> GoldOracleCompanion.exe.
+# Runs when the companion's code changes, or by hand (Actions -> Build companion -> Run workflow).
+name: Build companion
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "tools/**"
+      - ".github/workflows/build-companion.yml"
+
+permissions:
+  contents: write          # to publish the exe on the release
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PyInstaller
+        run: python -m pip install --disable-pip-version-check pyinstaller pillow
+      - name: Icon
+        working-directory: tools
+        run: |
+          python -c "from PIL import Image, ImageDraw; im = Image.new('RGBA', (256, 256), (0, 0, 0, 0)); d = ImageDraw.Draw(im); d.ellipse((8, 8, 248, 248), fill=(248, 211, 107)); d.ellipse((40, 40, 216, 216), outline=(180, 130, 40), width=10); d.text((98, 78), 'G', fill=(120, 80, 20)); im.save('companion.ico', sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])"
+      - name: Build the exe
+        working-directory: tools
+        run: >
+          python -m PyInstaller --onefile --windowed --noconfirm --name GoldOracleCompanion
+          --icon companion.ico
+          --add-data "config.example.ini;." --add-data "companion.ico;."
+          --hidden-import fetch_auctions --hidden-import fetch_news --hidden-import history_import
+          --hidden-import cloud_sync --hidden-import model --hidden-import common
+          companion_app.py
+      - name: Preview screenshot (printed into the log)
+        shell: pwsh
+        working-directory: tools
+        run: |
+          $p = Start-Process -FilePath dist\GoldOracleCompanion.exe -ArgumentList "--demo" -PassThru
+          Start-Sleep -Seconds 12
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap 860, 660
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.X, $b.Y, 0, 0, $bmp.Size)
+          $bmp.Save("$PWD\preview.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Write-Output "PREVIEW-BEGIN"
+          Write-Output ([Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\preview.png")))
+          Write-Output "PREVIEW-END"
+        continue-on-error: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GoldOracleCompanion
+          path: tools/dist/GoldOracleCompanion.exe
+          retention-days: 30
+      - name: Publish on the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view companion 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create companion --title "GoldOracle Companion" --notes "Windows app for the companion. Put GoldOracleCompanion.exe in the addon's tools folder and run it."
+          }
+          gh release upload companion tools/dist/GoldOracleCompanion.exe --clobber

@@ -12,4 +12,5 @@ python3 companion/history_test.py
 python3 companion/cloud_test.py
 python3 companion/wowhead_test.py
 python3 companion/dayprofile_test.py
+python3 companion/app_test.py
 echo "companion test: ok"
