@@ -1106,6 +1106,8 @@ function ns.BadgeRow(parent)
   function r:Set(badge, role, text)
     if badge then
       local c = color(role or "muted")
+      -- coin icons don't fit the small badges: "12g 90s" there
+      badge = tostring(badge):gsub("|T[^|]-UI%-GoldIcon[^|]-|t", "g"):gsub("|T[^|]-UI%-SilverIcon[^|]-|t", "s"):gsub("|T[^|]-UI%-CopperIcon[^|]-|t", "c")
       self.badge.text:SetText(badge); self.badge.text:SetTextColor(c[1], c[2], c[3])
       self.badge.box.opts.fill = { c[1], c[2], c[3], 0.15 }; self.badge.box.opts.border = { c[1], c[2], c[3], 0.55 }
       self.badge.box:Paint()

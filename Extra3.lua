@@ -194,11 +194,11 @@ end
 
 local COLS = {
   today = {
-    { key = "name", label = "Item", w = 160 }, { key = "buyAt", label = "Buy at", w = 86 },
-    { key = "buy", label = "Pay", w = 72, justify = "RIGHT" }, { key = "sellAt", label = "Sell at", w = 86, padL = 14 },
-    { key = "sell", label = "Ask", w = 72, justify = "RIGHT" }, { key = "gap", label = "Swing", w = 74, padL = 12 },
+    { key = "name", label = "Item", w = 146 }, { key = "buyAt", label = "Buy at", w = 78 },
+    { key = "buy", label = "Pay", w = 82, justify = "RIGHT" }, { key = "sellAt", label = "Sell at", w = 78, padL = 12 },
+    { key = "sell", label = "Ask", w = 82, justify = "RIGHT" }, { key = "gap", label = "Swing", w = 50, padL = 10 },
     { key = "gapPct", label = "", w = 38, justify = "RIGHT" },
-    { key = "each", label = "Each", w = 64, justify = "RIGHT" }, { key = "day", label = "Per day", w = 112, justify = "RIGHT" } },
+    { key = "each", label = "Each", w = 82, justify = "RIGHT" }, { key = "day", label = "Per day", w = 118, justify = "RIGHT" } },
   mine = {
     { key = "name", label = "Item", w = 180 }, { key = "stage", label = "Next step", w = 74 },
     { key = "next", label = "When", w = 130 }, { key = "buy", label = "Pay up to", w = 76, justify = "RIGHT" },
@@ -255,7 +255,7 @@ local function showDetail()
     itemID = p.id, name = p.name, badge = state, badgeRole = role,
     line = (sub == "mine") and string.format("Your targets: pay up to %s %s»|r ask %s %s· today's day says|r %s %s»|r %s",
       ns.Money(d.flip.buyAt or 0), c.muted, ns.Money(d.flip.sellAt or 0), c.muted, ns.Money(p.buyAt), c.muted, ns.Money(p.sellAt))
-      or string.format("Pay %s %s»|r ask %s %s· after the 5%% cut|r %s each %s· %d a day ≈|r %s", ns.Money(p.buyAt), c.muted, ns.Money(p.sellAt),
+      or string.format("Pay %s %s»|r ask %s %s·|r %s each %s· %d a day ≈|r %s", ns.Money(p.buyAt), c.muted, ns.Money(p.sellAt),
       c.muted, signed(p.each), c.muted, p.qty, signed(p.perDay)),
     rows = rows, right = -352,
   })
