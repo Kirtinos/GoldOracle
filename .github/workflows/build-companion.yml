@@ -50,8 +50,9 @@ jobs:
           $g.CopyFromScreen($b.X, $b.Y, 0, 0, $bmp.Size)
           $bmp.Save("$PWD\preview.png", [System.Drawing.Imaging.ImageFormat]::Png)
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          $s = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\preview.png"))
           Write-Output "PREVIEW-BEGIN"
-          Write-Output ([Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\preview.png")))
+          for ($i = 0; $i -lt $s.Length; $i += 2000) { Write-Output ("P:" + $s.Substring($i, [Math]::Min(2000, $s.Length - $i))) }
           Write-Output "PREVIEW-END"
         continue-on-error: true
       - uses: actions/upload-artifact@v4
