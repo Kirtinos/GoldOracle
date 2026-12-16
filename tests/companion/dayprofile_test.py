@@ -62,3 +62,18 @@ out = open(os.path.join(tmp, "MarketData.lua"), encoding="utf-8").read()
 assert f"allTs = {NOW - 600}" in out, out[-400:]
 assert "[2589]={120,40,0}" in out and "[3825]={900,5,7}" in out and "[999]=" not in out, out[-400:]
 print("every-item prices test: ok")
+
+# sales when listing IDs change between snapshots (commodities): counted by price, not by ID
+db4.close()
+fa.DATA_DIR = tempfile.mkdtemp()
+db5 = fa.open_db()
+first = [(1, 50, 20, 100, "VERY_LONG"), (2, 50, 20, 110, "VERY_LONG"), (3, 50, 20, 120, "LONG")]
+fa.record_house(db5, "113", first, NOW - 3600, {50})
+second = [(11, 50, 5, 100, "VERY_LONG"), (12, 50, 20, 110, "VERY_LONG"), (13, 50, 20, 120, "LONG"), (14, 50, 10, 130, "LONG")]
+_, sold, _ = fa.record_house(db5, "113", second, NOW, {50})
+assert sold == 15, sold             # only the 15 that went at 1s, not all 60 "vanished" listings
+# stable IDs still work the usual way
+third = [(11, 50, 5, 100, "VERY_LONG"), (12, 50, 18, 110, "VERY_LONG"), (14, 50, 10, 130, "LONG")]
+_, sold, _ = fa.record_house(db5, "113", third, NOW + 3600, {50})
+assert sold == 22, sold             # 2 from a shrunk stack + 20 from a vanished LONG listing
+print("sales with changing IDs test: ok")

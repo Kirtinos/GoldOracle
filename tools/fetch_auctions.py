@@ -280,14 +280,32 @@ def record_house(db, house, listings, ts, keep_ids):
     # Sales: listings that vanished with LONG/VERY_LONG time left, or commodity stacks that shrank.
     sold = {}
     if gap is not None and gap < 3 * 3600:
+        prev_by_item = {}
         for aid, iid, qty, unit, tl in db.execute("SELECT aid, item, qty, unit, tl FROM prev WHERE house=?", (house,)):
-            now = cur.get(aid)
-            if now is None:
-                if tl in LONG_LEFT:
-                    s = sold.setdefault(iid, [0, 0]); s[0] += qty; s[1] += qty * unit
-            elif now[1] < qty:
-                d = qty - now[1]
-                s = sold.setdefault(iid, [0, 0]); s[0] += d; s[1] += d * unit
+            prev_by_item.setdefault(iid, []).append((aid, qty, unit, tl))
+        for iid, rows in prev_by_item.items():
+            kept = sum(1 for r in rows if r[0] in cur)
+            if len(rows) >= 3 and kept < 0.3 * len(rows):
+                # Most listing IDs changed between snapshots (commodities get new IDs): by ID,
+                # everything would look sold. Compare the amount listed at each price instead.
+                before, after = {}, {}
+                for _, qty, unit, _ in rows:
+                    before[unit] = before.get(unit, 0) + qty
+                for q, unit in per_item.get(iid, []):
+                    after[unit] = after.get(unit, 0) + q
+                for unit, q in before.items():
+                    d = q - after.get(unit, 0)
+                    if d > 0:
+                        s = sold.setdefault(iid, [0, 0]); s[0] += d; s[1] += d * unit
+                continue
+            for aid, qty, unit, tl in rows:
+                now = cur.get(aid)
+                if now is None:
+                    if tl in LONG_LEFT:
+                        s = sold.setdefault(iid, [0, 0]); s[0] += qty; s[1] += qty * unit
+                elif now[1] < qty:
+                    d = qty - now[1]
+                    s = sold.setdefault(iid, [0, 0]); s[0] += d; s[1] += d * unit
     db.executemany("INSERT INTO sold VALUES (?,?,?,?,?)",
                    [(ts, house, i, q, v) for i, (q, v) in sold.items()])
 
