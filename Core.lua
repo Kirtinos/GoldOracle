@@ -10,7 +10,7 @@ local DEFAULTS = {
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.18.0"
+ns.VERSION = "0.19.0"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -317,6 +317,14 @@ local function slash(msg)
   elseif cmd == "minimap" then ns.SetMinimap(rest ~= "off"); ns.Print("Minimap button: " .. (rest ~= "off" and "on" or "off"))
   elseif cmd == "paste" then ns.ShowPaste()
   elseif cmd == "ledger" then ns.ToggleLedger()
+  elseif cmd == "flip" or cmd == "flips" then ns.OpenFlip(rest == "mine" and "mine" or (rest == "results" and "results" or "today"))
+  elseif cmd == "hours" then
+    local id = ns.ItemFromArg(rest or "")
+    local p = id and ns.FlipPlan(id)
+    if not id then ns.Print("Usage: /go hours <item>")
+    elseif not p then ns.Print("Not enough hourly prices for that item's day yet (needs about 4 days).")
+    else ns.Print(string.format("%s: cheapest %s (%s), dearest %s (%s), daily swing +%.0f%%.", p.name,
+      ns.WindowText(p.hours.buyFrom, p.hours.buyTo), ns.Money(p.buyAt), ns.WindowText(p.hours.sellFrom, p.hours.sellTo), ns.Money(p.sellAt), p.spread * 100)) end
   elseif cmd == "operations" or cmd == "ops" or cmd == "tricks" then ns.ToggleOperations()
   elseif cmd == "snipe" then ns.SnipePass()
   elseif cmd == "set" then

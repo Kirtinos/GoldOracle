@@ -407,7 +407,71 @@ def item_block(db, house, iid, now):
                       (house, iid, now - 14 * 86400)).fetchall()
     if days >= 3 and best:
         b["best"] = [int(t) for t, _ in best]
+    prof = day_profile(db, house, iid, now)
+    if prof:
+        b.update(prof)
     return b
+
+
+def _median(v):
+    v = sorted(v)
+    n = len(v)
+    if not n:
+        return None
+    return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2
+
+
+def day_profile(db, house, iid, now, days=21):
+    """How an item moves through a day, per UTC hour, over up to `days` days:
+    hp = cheapest price that hour / that day's median, hq = listed amount / day's median,
+    hs = average sold per day in that hour. Needs at least 4 days with most hours seen.
+    The addon turns this into the best hours to buy and to sell (in your local time)."""
+    rows = db.execute("SELECT ts, minp, qty FROM snap WHERE house=? AND item=? AND ts>=? AND minp>0",
+                      (house, iid, now - days * 86400)).fetchall()
+    per = {}
+    for ts, p, q in rows:
+        d, h = ts // 86400, (ts // 3600) % 24
+        cell = per.setdefault(d, {}).get(h)
+        if cell is None or p < cell[0]:
+            per[d][h] = (p, max(q or 0, cell[1] if cell else 0))
+    ratios_p = [[] for _ in range(24)]
+    ratios_q = [[] for _ in range(24)]
+    used = 0
+    for d, hours in per.items():
+        if len(hours) < 12:
+            continue
+        mp = _median([v[0] for v in hours.values()])
+        mq = _median([v[1] for v in hours.values()])
+        if not mp:
+            continue
+        used += 1
+        for h, (p, q) in hours.items():
+            ratios_p[h].append(p / mp)
+            if mq:
+                ratios_q[h].append(q / mq)
+    if used < 4:
+        return None
+    hp = [_median(x) if len(x) >= 3 else None for x in ratios_p]
+    hq = [_median(x) if len(x) >= 3 else None for x in ratios_q]
+    if sum(v is not None for v in hp) < 18:
+        return None
+
+    def fill(v):           # an hour with too few days: the average of its neighbours
+        out = list(v)
+        for h in range(24):
+            if out[h] is None:
+                near = [v[(h + k) % 24] for k in (-2, -1, 1, 2) if v[(h + k) % 24] is not None]
+                out[h] = sum(near) / len(near) if near else 1.0
+        return out
+    hp, hq = fill(hp), fill(hq)
+    sold = [0.0] * 24
+    for ts, q in db.execute("SELECT ts, qty FROM sold WHERE house=? AND item=? AND ts>=?",
+                            (house, iid, now - days * 86400)):
+        sold[(ts // 3600) % 24] += q or 0
+    span = max(1.0, min(days, (now - min(r[0] for r in rows)) / 86400))
+    hs = [round(x / span, 1) for x in sold]
+    return {"hp": [int(round(x * 1000)) for x in hp], "hq": [int(round(x * 1000)) for x in hq],
+            "hs": hs, "hd": used}
 
 
 def lua_block(b):
@@ -415,6 +479,9 @@ def lua_block(b):
     hist = ",".join(f"{{{t},{p}}}" for t, p in b.get("hist", []))
     best = ",".join(str(t) for t in b.get("best", []))
     extra = ("," + b["_extra"]) if b.get("_extra") else ""
+    if "hp" in b:
+        extra += ",hp={%s},hq={%s},hs={%s},hd=%d" % (",".join(map(str, b["hp"])), ",".join(map(str, b["hq"])),
+                                                     ",".join(f"{x:g}" for x in b["hs"]), b["hd"])
     return "{" + ",".join(parts) + f",hist={{{hist}}},best={{{best}}}" + extra + "}"
 
 

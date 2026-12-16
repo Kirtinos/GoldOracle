@@ -396,8 +396,31 @@ You can also set:
   cap applies)
 - the minimum profit (default 1g)
 
+## Flip: buy at the cheap hour, sell at the dear one (v0.19)
+
+Prices follow a daily rhythm. Farmers list in the morning and at night, so there are more listings and prices drop. Buyers log on in the evening, so things sell and prices climb. GoldOracle learns each item's day from the hourly snapshots, which the companion and the cloud collection already take. For each hour it looks at:
+
+- the cheapest price, compared with that day's middle price;
+- how many are listed;
+- how many sold.
+
+From that it picks a **best hour to buy**: the cheapest hour, with ties going to the hour with the most listings. It also picks a **best hour to sell**: the dearest hour among the hours when the item actually sells. Hours are shown in your own time.
+
+The **Flip** tab (or `/go flip`):
+
+- **Today's flips**: every item whose daily swing is worth trading after the 5% cut. Each one shows when to buy, what to pay, when to sell, what to ask, profit each, and gold per day. "How many" is about a quarter of what sells around the sell hour, kept within your spend cap.
+- **My flips**: the flips you picked (*Add to my flips*). Each shows the next step (buy or sell), when its window opens, and what you bought, hold and earned so far, from the Ledger.
+- **Results**: every flip sale in the last 30 days, with what you paid, what you got and your return.
+- The chart shows the item's day: the price line, bars for sales (or listings), the buy and sell windows shaded, and the current hour marked.
+- **Reminders**: a chat line and a soft sound when a buy or sell window opens for one of your flips. You can turn them off on the tab.
+- **Find on AH** searches the item. Buying is still one click per purchase, by you.
+
+The Forecast details also get an "hours" row, and `/go hours <item>` prints the cheapest and dearest hours in chat.
+
+The companion needs about 4 days of hourly data, with most hours seen, before an item gets a day profile. It looks back up to 21 days. Without the companion, your own scans can teach it too, if you price-check at different hours over a few days.
+
 ## Commands
-`/go`, `/go check`, `/go history`, `/go plan`, `/go operations`, `/go snipe`, `/go set ...`, `/go ledger`, `/go accuracy`, `/go weights reset`, `/go farms`, `/go best`, `/go farm start <key>`, `/go farm stop`, `/go ganked`, `/go hints on|off`, `/go paste`, `/go scan`, `/go full`, `/go add <item>`, `/go remove <item>`,
+`/go`, `/go check`, `/go history`, `/go operations`, `/go snipe`, `/go set ...`, `/go ledger`, `/go flip`, `/go hours <item>`, `/go accuracy`, `/go weights reset`, `/go paste`, `/go scan`, `/go full`, `/go add <item>`, `/go remove <item>`,
 `/go list`, `/go explain <item>`, `/go news`, `/go region us|eu`, `/go bartering on|off`,
 `/go tooltip on|off`, `/go clear`
 

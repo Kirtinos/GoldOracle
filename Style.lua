@@ -1116,7 +1116,7 @@ function ns.DetailPanel(parent)
   -- d = { itemID, icon, name, badge, badgeRole, line, rows = { { badge, role, text } }, help, sideTitle, sideText }
   function p:Show(d)
     d = d or {}
-    local right = (d.sideTitle and -276) or -14
+    local right = d.right or (d.sideTitle and -276) or -14
     if d.itemID or d.icon then
       self.icon:SetIcon(d.icon or ns.ItemIcon(d.itemID)); self.icon:SetQuality(d.itemID and ns.ItemQuality(d.itemID) or nil); self.icon:Show()
     else
@@ -1198,6 +1198,7 @@ local PANES = {
   { "forecast",   "Forecast",   function() ns.ToggleMain() end },
   { "operations", "Operations", function() ns.ToggleOperations() end },
   { "ledger",     "Ledger",     function() ns.ToggleLedger() end },
+  { "flip",       "Flip",       function() ns.ToggleFlip() end },
   { "tools",      "Tools",      function() ns.ToggleTools() end, function() return ns.AnyToolModule() end },
 }
 

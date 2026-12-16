@@ -1,0 +1,45 @@
+"""Hour-of-day profile: cheapest hour, dearest hour with sales, export format."""
+import os
+import sqlite3
+import sys
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import fetch_auctions as fa  # noqa: E402
+
+NOW = 1797336000 - (1797336000 % 86400)
+db = sqlite3.connect(":memory:")
+db.executescript("""
+CREATE TABLE snap (ts INTEGER, house TEXT, item INTEGER, minp INTEGER, mkt INTEGER, qty INTEGER, n INTEGER);
+CREATE TABLE sold (ts INTEGER, house TEXT, item INTEGER, qty INTEGER, value INTEGER);
+""")
+for d in range(6):
+    for h in range(24):
+        ts = NOW - (6 - d) * 86400 + h * 3600
+        price = 10000
+        if h in (3, 4):
+            price = 8800          # cheapest in the early morning (UTC)
+        if h in (18, 19):
+            price = 11600         # dearest in the evening
+        qty = 900 if h in (3, 4) else 500
+        db.execute("INSERT INTO snap VALUES (?,?,?,?,?,?,?)", (ts, "f", 1, price, price, qty, 10))
+        sold = 12 if h in (18, 19, 20) else 2
+        db.execute("INSERT INTO sold VALUES (?,?,?,?,?)", (ts, "f", 1, sold, sold * price))
+p = fa.day_profile(db, "f", 1, NOW)
+assert p and p["hd"] >= 4, p
+hp = p["hp"]
+assert min(range(24), key=lambda h: hp[h]) in (3, 4), hp
+assert max(range(24), key=lambda h: hp[h]) in (18, 19), hp
+assert p["hq"][3] > p["hq"][10], p["hq"]
+assert p["hs"][19] > p["hs"][10], p["hs"]
+b = {"min": 10000, "hist": [], **p}
+lua = fa.lua_block(b)
+assert ",hp={" in lua and ",hs={" in lua and ",hd=" in lua, lua
+# too little data: no profile
+db2 = sqlite3.connect(":memory:")
+db2.executescript("CREATE TABLE snap (ts INTEGER, house TEXT, item INTEGER, minp INTEGER, mkt INTEGER, qty INTEGER, n INTEGER);"
+                  "CREATE TABLE sold (ts INTEGER, house TEXT, item INTEGER, qty INTEGER, value INTEGER);")
+for h in range(30):
+    db2.execute("INSERT INTO snap VALUES (?,?,?,?,?,?,?)", (NOW - h * 3600, "f", 1, 100, 100, 5, 1))
+assert fa.day_profile(db2, "f", 1, NOW) is None
+print("day profile test: ok")

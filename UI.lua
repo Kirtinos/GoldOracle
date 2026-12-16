@@ -87,6 +87,11 @@ local function showDetail(p)
   if sell or st then
     rows[#rows + 1] = { "market", "accent2", (sell or "") .. (st and string.format("%sYou: %d of %d sold (%.0f%%)", sell and " · " or "", sold, out, st * 100) or "") }
   end
+  local plan = ns.FlipPlan and ns.FlipPlan(p.id)
+  if plan then
+    table.insert(rows, math.min(2, #rows + 1), { "hours", "accent", string.format("Cheapest %s, dearest %s (daily swing +%.0f%%)",
+      ns.WindowText(plan.hours.buyFrom, plan.hours.buyTo), ns.WindowText(plan.hours.sellFrom, plan.hours.sellTo), plan.spread * 100) })
+  end
   for _, h in ipairs(ns.HistoryFor and ns.HistoryFor(p.name) or {}) do
     if #rows >= 7 then break end
     rows[#rows + 1] = { h.date, "muted", h.line .. linkTag(detailLinks, h.url, h.date .. " " .. h.title) }

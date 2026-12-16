@@ -103,6 +103,39 @@ ns.AddAlert(13468, "<", 400000)
 ns.OpenTool("crafting")
 ns.ToolsSelect(1)
 DUMP(OUT .. "/tools" .. suffix .. ".json", { GoldOracleTools })
+-- Flip: daily profiles for a few items (cheap at 03-05 UTC, dear at 18-20 UTC)
+ns.market.items = ns.market.items or {}
+local function profile(depth, rise, sales)
+  local hp, hq, hs = {}, {}, {}
+  for h = 0, 23 do
+    local v = 1 + rise * math.exp(-((h - 19) ^ 2) / 6) - depth * math.exp(-((h - 4) ^ 2) / 5)
+    hp[h + 1] = math.floor(v * 1000)
+    hq[h + 1] = math.floor((1 + 0.5 * math.exp(-((h - 4) ^ 2) / 8) - 0.2 * math.exp(-((h - 19) ^ 2) / 8)) * 1000)
+    hs[h + 1] = math.floor(sales * (0.3 + 1.4 * math.exp(-((h - 19) ^ 2) / 10)) * 10) / 10
+  end
+  return hp, hq, hs
+end
+for id, d in pairs({ [13463] = { 0.07, 0.06, 30 }, [13468] = { 0.05, 0.05, 1.5 }, [14047] = { 0.09, 0.08, 80 }, [8846] = { 0.06, 0.05, 12 },
+    [12363] = { 0.04, 0.05, 3 }, [7078] = { 0.08, 0.04, 5 } }) do
+  local hp, hq, hs = profile(d[1], d[2], d[3])
+  ns.market.items[id] = { f = { min = items[id], ts = now - 600, hp = hp, hq = hq, hs = hs, hd = 14 } }
+end
+ns.db.flips = { [8846] = { added = now - DAY, buyAt = 6700, sellAt = 7500, qty = 12, name = "Gromsblood" },
+  [13463] = { added = now - 3 * DAY, buyAt = 7600, sellAt = 8600, qty = 20, name = "Dreamfoil" } }
+ev({ type = "bought", name = "Gromsblood", id = 8846, qty = 12, cost = 12 * 6650, t = now - DAY / 2, char = "Zug" })
+ev({ type = "sold", name = "Runecloth", id = 14047, qty = 20, net = 20 * 1080, cost = 20 * 960, strat = "flipped", t = now - 3 * DAY, char = "Zug" })
+ev({ type = "sold", name = "Dreamfoil", id = 13463, qty = 20, net = 20 * 8350, cost = 20 * 7550, strat = "flipped", t = now - DAY, char = "Zug" })
+ns.ClearCache()
+ns.OpenFlip("today")
+ns.FlipSelect(1)
+DUMP(OUT .. "/flip" .. suffix .. ".json", { GoldOracleFlip })
+ns.OpenFlip("mine")
+ns.FlipSelect(1)
+DUMP(OUT .. "/flip-mine" .. suffix .. ".json", { GoldOracleFlip })
+GoldOracleFlip:Hide()
+ns.ShowPane("forecast"); ns.RefreshUI()
+DUMP(OUT .. "/forecast-hours" .. suffix .. ".json", { GoldOracleFrame })
+for _, p in pairs(ns.panes) do p:Hide() end
 -- dialogs
 ns.ToggleModules(); DUMP(OUT .. "/settings" .. suffix .. ".json", { GoldOracleModules }); ns.ToggleModules()
 ns.ToggleSniperSettings(); DUMP(OUT .. "/sniper" .. suffix .. ".json", { GoldOracleSniper }); ns.ToggleSniperSettings()

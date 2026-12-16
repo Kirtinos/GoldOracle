@@ -516,6 +516,43 @@ do
   for _, p in pairs(ns.panes) do p:Hide() end
   print("live theme check: ok")
 end
+-- daily rhythm: best hours from a profile, flip plans, my flips, the Flip tab
+do
+  local hp, hq, hs = {}, {}, {}
+  for h = 0, 23 do
+    hp[h + 1] = (h == 4 and 900) or (h == 19 and 1120) or (h == 3 and 1000) or 1000
+    hq[h + 1] = h == 4 and 1500 or 1000
+    hs[h + 1] = (h >= 18 and h <= 20) and 10 or 1
+  end
+  hp[3] = 1100   -- dear at 02:00 but nobody buys then: not the sell hour
+  ns.market = ns.market or {}
+  ns.market.items = ns.market.items or {}
+  ns.market.items[4242] = { f = { min = 10000, ts = ns.Now(), hp = hp, hq = hq, hs = hs, hd = 10 } }
+  ns.ClearCache()
+  local prof = ns.HourProfile(4242)
+  assert(prof and prof.src == "companion", "profile from market data")
+  local bh = ns.BestHours(prof)
+  assert(bh.buy == 4, "cheapest hour is the buy hour: " .. tostring(bh.buy))
+  assert(bh.sell == 19, "dearest hour with buyers is the sell hour: " .. tostring(bh.sell))
+  assert(bh.spread > 0.2, "swing")
+  local p = ns.FlipPlan(4242)
+  assert(p and p.sellAt > p.buyAt and p.each > 0 and p.qty >= 1, "flip plan")
+  local found
+  for _, c in ipairs(ns.FlipCandidates()) do if c.id == 4242 then found = c end end
+  assert(found, "item is a flip candidate")
+  ns.AddFlip(p)
+  local st = ns.FlipStatus(4242)
+  assert(st and st.stage == "buy", "new flip waits to buy")
+  ns.OpenFlip("today"); ns.FlipSelect(1)
+  ns.OpenFlip("mine"); ns.FlipSelect(1)
+  ns.OpenFlip("results")
+  ns.FlipRemind()
+  ns.RemoveFlip(4242)
+  assert(not ns.FlipList()[4242], "flip removed")
+  ns.market.items[4242] = nil
+  for _, pn in pairs(ns.panes) do pn:Hide() end
+  print("flip check: ok")
+end
 -- addons-list click opens the window; errors are printed instead of thrown
 do
   for _, p in pairs(ns.panes) do p:Hide() end
