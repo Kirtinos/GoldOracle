@@ -3,3 +3,5 @@ __pycache__/
 tools/config.ini
 market.sqlite
 *.tmp
+tests/render/out/
+tests/lua-host

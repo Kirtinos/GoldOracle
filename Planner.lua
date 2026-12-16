@@ -47,13 +47,22 @@ function ns.SnapshotChar(what)
   db.chars[charKey()] = c
   c.gold = GetMoney and GetMoney() or c.gold
   c.t = ns.Now()
+  if UnitClass then local _, cls = UnitClass("player"); c.class = cls or c.class end
   if what == "bags" or what == "all" then c.bags = readBags({ 0, 1, 2, 3, 4 }) end
   if what == "bank" then c.bank = readBags(bankBagIDs()) end
 end
 
+-- How many of an item this character has in bags and bank (from the last snapshot).
+function ns.CountOwned(id)
+  local c = ns.db.chars[charKey()]
+  if not c then return nil end
+  return ((c.bags or {})[id] or 0) + ((c.bank or {})[id] or 0)
+end
+ns.CharKey = charKey
+
 -- What you own, valued as if sold (after the auction cut).
 function ns.Assets()
-  local a = { gold = 0, items = 0, chars = {}, top = {} }
+  local a = { gold = 0, items = 0, chars = {}, top = {}, byChar = {} }
   local byItem = {}
   for name, c in pairs(ns.db.chars) do
     a.gold = a.gold + (c.gold or 0)
@@ -62,10 +71,12 @@ function ns.Assets()
       for id, n in pairs(src) do byItem[id] = (byItem[id] or 0) + n end
     end
   end
+  local eachOf = {}
   for id, n in pairs(byItem) do
     local each, how = ns.ItemValue(id)
     local vendor = ns.VendorPrice and ns.VendorPrice(id)
     if vendor and vendor > each then each, how = vendor, "vendor" end
+    eachOf[id] = each
     if each > 0 then
       -- goals of type "item" or "kit" may want to keep some of these; counted anyway
       a.items = a.items + each * n
@@ -73,6 +84,14 @@ function ns.Assets()
     end
   end
   table.sort(a.top, function(x, y) return x.value > y.value end)
+  -- each character on its own: gold plus its own bags and bank
+  for name, c in pairs(ns.db.chars) do
+    local items = 0
+    for _, src in ipairs({ c.bags or {}, c.bank or {} }) do
+      for id, n in pairs(src) do items = items + (eachOf[id] or 0) * n end
+    end
+    a.byChar[name] = { gold = c.gold or 0, items = items, class = c.class }
+  end
   if not ns.db.goal or ns.db.goal.countItems ~= false then a.total = a.gold + a.items else a.total = a.gold end
   return a
 end

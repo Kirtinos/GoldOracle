@@ -10,7 +10,7 @@ local DEFAULTS = {
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.17.3"
+ns.VERSION = "0.18.0"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -203,13 +203,11 @@ local HELP = {
   { "Windows", {
     { "show", "open or close GoldOracle (or click the minimap coin)" },
     { "posts", "items touched by a hotfix or blue post in the last 7 days" },
-    { "farms", "best farms for your class and skills, by gold per hour" },
     { "operations", "(or /go ops) snipes, vendor snipes, Blackwater arbitrage, undercuts, resets, sell list" },
     { "ledger", "sales, purchases and profit for all your characters" },
-    { "plan", "gold planner: goal, what to sell, which farms, finish date" },
   } },
   { "Auction house (open it first)", {
-    { "scan", "price-check your watchlist and farm drops" },
+    { "scan", "price-check your watchlist" },
     { "snipe", "snipe pass: look for deals" },
     { "full", "full scan of the whole auction house (once per 15 min)" },
   } },
@@ -228,12 +226,6 @@ local HELP = {
     { "remove <item>", "stop tracking an item" },
     { "list", "show tracked items and prices" },
   } },
-  { "Farming", {
-    { "best", "your top 3 farms in chat" },
-    { "farm start <key>", "start a farming session (keys are in the Farms window)" },
-    { "farm stop", "stop and save the session" },
-    { "ganked", "log a PvP death in the current session" },
-  } },
   { "Optional modules (off until you turn them on)", {
     { "modules", "choose which optional modules to show" },
     { "module <name> on|off", "crafting, cooldowns, alerts, disenchant, enchanting" },
@@ -251,13 +243,12 @@ local HELP = {
     { "set share 20", "also cap one purchase at this % of your gold (0 = off)" },
     { "set fontsize 15", "text size, 11 to 20 (also in Settings)" },
     { "set scale 110", "window size in % (also in Settings)" },
-    { "set theme gold|arcane|horde|frost", "colour theme (after /reload)" },
+    { "set theme gold|horde|arcane|frost", "colour theme (also in Settings)" },
     { "set smart|learn|sound|typo on|off", "sniper extras (or Sniper settings in Operations)" },
     { "bindkey", "bind Page Up to Buy top deal (each press is one step)" },
     { "region us|eu", "raid reset schedule (auto-detected)" },
     { "bartering on|off", "you have the Bartering perk (45g Black Market)" },
     { "tooltip on|off", "GoldOracle lines in item tooltips" },
-    { "hints on|off", "farm suggestions when you enter a zone" },
     { "minimap on|off", "show or hide the minimap button" },
     { "weights reset", "start forecast self-tuning over" },
     { "data", "what history is saved and where (it survives addon updates)" },
@@ -325,10 +316,8 @@ local function slash(msg)
   elseif cmd == "alert" or cmd == "alerts" then ns.AlertCommand(rest)
   elseif cmd == "minimap" then ns.SetMinimap(rest ~= "off"); ns.Print("Minimap button: " .. (rest ~= "off" and "on" or "off"))
   elseif cmd == "paste" then ns.ShowPaste()
-  elseif cmd == "farms" then ns.ToggleFarms()
   elseif cmd == "ledger" then ns.ToggleLedger()
   elseif cmd == "operations" or cmd == "ops" or cmd == "tricks" then ns.ToggleOperations()
-  elseif cmd == "plan" or cmd == "planner" then ns.TogglePlanner()
   elseif cmd == "snipe" then ns.SnipePass()
   elseif cmd == "set" then
     local o = ns.OpsOpts()
@@ -342,7 +331,7 @@ local function slash(msg)
     elseif key == "share" and num then o.goldShare = num / 100
     elseif key == "fontsize" and num then ns.SetFontSize(num); ns.Print("Text size " .. o.fontSize); return
     elseif key == "scale" and num then ns.SetScale(num > 3 and num / 100 or num); ns.Print(string.format("Window size %d%%", o.scale * 100)); return
-    elseif key == "theme" and ns.Themes[val] then o.theme = val; ns.Print("Theme saved. Type /reload to apply it."); return
+    elseif key == "theme" and ns.Themes[val] then ns.SetTheme(val); ns.Print(ns.Themes[val].name .. " theme."); return
     elseif key == "font" and (val == "arial" or val == "friz") then o.font = val; ns.ApplyFonts(); return
     elseif key == "smart" then o.smartPass = (val ~= "off")
     elseif key == "learn" then o.learn = (val ~= "off")
@@ -358,21 +347,6 @@ local function slash(msg)
   elseif cmd == "bindkey" then ns.BindKey(true)
   elseif cmd == "accuracy" then for _, l in ipairs(ns.AccuracyLines()) do ns.Print(l) end
   elseif cmd == "weights" and rest == "reset" then ns.db.weights = {}; ns.Print("Forecast weights reset to 1.")
-  elseif cmd == "best" then
-    local list = ns.RankFarms(true)
-    if #list == 0 then ns.Print("No farms match your class and gathering skills yet. Try /go farms.") end
-    for i = 1, math.min(3, #list) do
-      local v = list[i]
-      ns.Print(string.format("%d. %s (%s): %s/h, next week %s/h", i, v.farm.name, v.farm.zone,
-        ns.Money(v.perHour), ns.Money(v.forecast)))
-    end
-  elseif cmd == "farm" then
-    local sub, key = rest:match("^(%S*)%s*(.-)$")
-    if sub == "start" then ns.FarmStart(key)
-    elseif sub == "stop" then ns.FarmStop()
-    else ns.ToggleFarms() end
-  elseif cmd == "ganked" then ns.OnDeath(true)
-  elseif cmd == "hints" then ns.db.opts.zoneHints = (rest ~= "off"); ns.Print("Zone hints: " .. tostring(ns.db.opts.zoneHints))
   elseif cmd == "scan" then ns.ScanWatchlist()
   elseif cmd == "full" then ns.FullScan()
   elseif cmd == "stop" then ns.StopScan(true); if ns.ProgressDone then ns.ProgressDone("Stopped") end; ns.Print("Scan stopped.")
@@ -433,6 +407,7 @@ local FILE_CHECK = {
   { "History.lua", "LoadHistory", "HistoryFor", "HistoryURL", "PrintHistory" },
   { "Health.lua", "LoginHealth", "PrintHealth" },
   { "FarmsData.lua" },
+  { "Round.lua" },
   { "Extra1.lua", "ReadGameCalendar", "SaveCalendarHolidays", "RequestGameCalendar" },
 }
 function ns.CheckFiles()
@@ -443,6 +418,7 @@ function ns.CheckFiles()
       if ns[f[i]] == nil then gone = true; ns[f[i]] = function() end end
     end
     if f[1] == "FarmsData.lua" and type(ns.Farms) ~= "table" then gone = true; ns.Farms = {}; ns.FallbackPrice = ns.FallbackPrice or {} end
+    if f[1] == "Round.lua" and not ns.MEDIA then gone = true end   -- square corners until a restart
     if gone then missing[#missing + 1] = f[1] end
   end
   if (ns.spareLoaded or 0) < 6 then missing[#missing + 1] = "Extra1-6.lua (spare files)" end

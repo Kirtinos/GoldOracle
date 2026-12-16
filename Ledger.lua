@@ -228,14 +228,16 @@ function ns.LedgerReport(days)
     if e.t >= from then
       local it = item(entryName(e))
       it.id = it.id or e.id
-      local ch = r.byChar[e.char] or { net = 0, spent = 0 }
-      r.byChar[e.char] = ch
+      local ck = e.char or "?"                 -- older entries may have no character
+      local ch = r.byChar[ck] or { net = 0, spent = 0 }
+      r.byChar[ck] = ch
       if e.type == "sold" then
         r.income = r.income + e.net; r.cut = r.cut + (e.cut or 0)
         it.sold = it.sold + e.qty; it.net = it.net + e.net; it.cost = it.cost + (e.cost or 0)
-        local st = r.byStrat[e.strat] or { net = 0, cost = 0, qty = 0 }
+        local sk = e.strat or "unknown"
+        local st = r.byStrat[sk] or { net = 0, cost = 0, qty = 0 }
         st.net = st.net + e.net; st.cost = st.cost + (e.cost or 0); st.qty = st.qty + e.qty
-        r.byStrat[e.strat] = st
+        r.byStrat[sk] = st
         ch.net = ch.net + e.net
       elseif e.type == "bought" then
         r.spent = r.spent + (e.cost or 0); it.bought = it.bought + e.qty; ch.spent = ch.spent + (e.cost or 0)
@@ -296,11 +298,11 @@ function ns.LedgerLines(days)
 end
 
 -- Ledger page ------------------------------------------------------------------------
--- Tiles: money in, money out, net, net worth. Three views: Overview (by category, like a
--- bank statement summary), Transactions (every change to your gold), Auction items (what
--- sold, for how much, and what it cost you). Net worth chart along the bottom.
-local win, tiles, chips, views, view, range = nil, {}, {}, {}, "overview", 7
-local ovRows, txList, itemList, chart, hint
+-- Tiles: money in, money out, net, net worth (click it to pick one character). Three views:
+-- Overview (by category, like a bank statement summary), Transactions (every change to your
+-- gold), Auction items (what sold, for how much, and what it cost you). Net worth chart below.
+local win, tiles, views, view, range = nil, {}, {}, "overview", 7
+local ovCards, txList, itemList, chart, chartCard, periodSeg, viewSeg, dropdown
 
 local function money(c, sign)
   if not c then return "-" end
@@ -309,69 +311,218 @@ local function money(c, sign)
 end
 
 local HINTS = {
-  overview = "Every change to your gold on all characters, by what you were doing at the time. Auction sales are split by what you sold.",
-  tx = "Newest first. Category is worked out from where you were: vendor, mailbox, auction house, trade, flight master, trainer, loot, quest.",
-  items = "Earned: what you got after the 5% auction cut.  Cost: what you paid, for items you bought to resell.  Sold rate: sold out of everything that left the auction house.",
+  overview = "Categories come from where you were: vendor, mailbox, auction house, trade…",
+  tx = "Newest first · categories come from where you were",
+  items = "Earned is after the 5% auction cut · cost is what you paid to resell",
 }
 
-local function buildOverview(parent, x, y, w, h)
-  local f = CreateFrame("Frame", nil, parent)
-  f:SetPoint("TOPLEFT", x, y); f:SetSize(w, h)
-  local rh = ns.RowH()
-  local colW = math.floor((w - 20) / 2)
-  local rowsPer = math.max(3, math.floor((h - rh - 6) / rh))
-  ovRows = { ["in"] = {}, out = {} }
-  for side, cx in pairs({ ["in"] = 0, out = colW + 20 }) do
-    local head = ns.Text(f, "GoldOracleFont_Header"); head:SetPoint("TOPLEFT", cx, 0)
-    ovRows[side].head = head
-    for r = 1, rowsPer do
-      local yy = -rh - 4 - (r - 1) * rh
-      local bar = f:CreateTexture(nil, "BACKGROUND")
-      bar:SetPoint("TOPLEFT", cx, yy - 2); bar:SetHeight(rh - 4); bar:SetWidth(1)
-      local lab = ns.Text(f, "GoldOracleFont_Body"); lab:SetPoint("TOPLEFT", cx + 6, yy - 3)
-      local val = ns.Text(f, "GoldOracleFont_Body"); val:SetPoint("TOPRIGHT", f, "TOPLEFT", cx + colW - 6, yy - 3)
-      val:SetJustifyH("RIGHT")
-      ovRows[side][r] = { bar = bar, lab = lab, val = val }
+local CAT_ICON = {
+  herb = "INV_Misc_Flower_02", mining = "INV_Ore_Copper_01", skin = "INV_Misc_LeatherScrap_02", cloth = "INV_Fabric_Linen_01",
+  ench = "INV_Enchant_DustArcane", alch = "INV_Potion_54", elem = "Spell_Fire_Fire", ahother = "INV_Misc_Bag_10",
+  loot = "INV_Misc_Coin_02", quest = "INV_Misc_Note_01", vendor = "INV_Misc_Bag_07", tradein = "INV_Misc_Coin_01",
+  mailin = "INV_Letter_15", otherin = "INV_Misc_QuestionMark", repair = "Trade_BlackSmithing", ahbuy = "INV_Misc_Bag_10",
+  ahfee = "INV_Misc_Coin_03", vendbuy = "INV_Misc_Bag_07", tradeout = "INV_Misc_Coin_01", mailout = "INV_Letter_15",
+  flight = "Ability_Mount_Wyvern_01", train = "INV_Misc_Book_09", otherout = "INV_Misc_QuestionMark",
+}
+
+-- Which character the net worth shows (nil = all).
+local function worthChar() return ns.db.opts.worthChar end
+
+-- Net worth points for everyone, or for one character. Before a character's own record
+-- starts, its gold is rebuilt from the ledger's transactions (items valued as of the first
+-- record), so the line still reaches back.
+local function worthPoints(who)
+  local w = ns.db.money.worth
+  local pts = {}
+  if not who then
+    for _, p in ipairs(w) do pts[#pts + 1] = { p[1], p[2] } end
+    local a = ns.Assets and ns.Assets()
+    if a and (not pts[#pts] or ns.Now() - pts[#pts][1] > 60) then pts[#pts + 1] = { ns.Now(), (a.gold or 0) + (a.items or 0) } end
+    return pts
+  end
+  local first
+  for _, p in ipairs(w) do
+    if p[4] and p[4][who] then
+      pts[#pts + 1] = { p[1], p[4][who] }
+      first = first or p
     end
   end
-  ovRows.colW = colW
-  return f
+  local a = ns.Assets and ns.Assets()
+  local me = a and a.byChar and a.byChar[who]
+  if me then pts[#pts + 1] = { ns.Now(), me.gold + me.items } end
+  -- rebuild the gold part further back from the transactions
+  local c = ns.db.chars[who]
+  if c and ns.MoneyTransactions then
+    local startT = (first and first[1]) or (pts[1] and pts[1][1]) or ns.Now()
+    local itemsThen = 0
+    local tx = ns.MoneyTransactions(0)
+    -- gold at startT: current gold minus everything after startT
+    local gold = c.gold or 0
+    for i = #tx, 1, -1 do if tx[i].char == who and tx[i].t > startT then gold = gold - tx[i].amt end end
+    if first then itemsThen = math.max(0, first[4][who] - gold) elseif me then itemsThen = me.items end
+    local back, lastHour = {}, nil
+    for i = #tx, 1, -1 do
+      local x = tx[i]
+      if x.char == who and x.t <= startT then
+        local hour = math.floor(x.t / 3600)
+        if hour ~= lastHour then back[#back + 1] = { x.t, math.max(0, gold) + itemsThen, rebuilt = true }; lastHour = hour end
+        gold = gold - x.amt
+      end
+    end
+    for i = #back, 1, -1 do table.insert(pts, #back - i + 1, back[i]) end
+  end
+  table.sort(pts, function(x, y) return x[1] < y[1] end)
+  return pts
 end
 
-local function refreshOverview(sum)
-  local C = ns.C
-  for _, side in ipairs({ "in", "out" }) do
-    local list = {}
-    for _, c in ipairs(ns.MoneyCats) do
-      local v = sum.cats[c.key]
-      if c.side == side and v and v ~= 0 then list[#list + 1] = { label = c.label, v = math.abs(v) } end
+ns.WorthPoints = worthPoints
+
+local function classColor(cls)
+  local cc = cls and RAID_CLASS_COLORS and RAID_CLASS_COLORS[cls]
+  if cc then return { cc.r, cc.g, cc.b, 1 } end
+  return ns.Skin.muted
+end
+
+-- The character picker under the net worth card.
+local function showPicker()
+  if not dropdown then
+    local f = CreateFrame("Frame", "GoldOracleWorthPicker", UIParent)
+    f:SetFrameStrata("TOOLTIP")
+    f.box = ns.Box(f, { radius = 14, fill = "solid", border = "selBorder" })
+    f.title = ns.Text(f, "GoldOracleFont_Label"); f.title:SetPoint("TOPLEFT", 14, -10); f.title:SetText("Show net worth for")
+    f.rows, f.sep = {}, f:CreateTexture(nil, "ARTWORK")
+    f.note = ns.Text(f, "GoldOracleFont_Small"); f.note:SetJustifyH("LEFT")
+    f.note:SetText("Every character you've logged in\nwith GoldOracle on")
+    f:EnableMouse(true)
+    f:SetScript("OnUpdate", function(self, el)
+      self.t = (self.t or 0) + el
+      if self:IsMouseOver() or (tiles.worth and tiles.worth:IsMouseOver()) then self.t = 0 elseif self.t > 1.2 then self:Hide() end
+    end)
+    tinsert(UISpecialFrames, "GoldOracleWorthPicker")
+    dropdown = f
+  end
+  local f = dropdown
+  local a = ns.Assets and ns.Assets() or { byChar = {} }
+  local list = {}
+  for name, c in pairs(a.byChar or {}) do list[#list + 1] = { name = name, v = c.gold + c.items, class = c.class } end
+  local me = ns.CharKey and ns.CharKey()
+  table.sort(list, function(x, y) if x.name == me then return true elseif y.name == me then return false end return x.v > y.v end)
+  local entries = { { name = nil, label = "All characters", v = (a.gold or 0) + (a.items or 0) } }
+  for _, c in ipairs(list) do entries[#entries + 1] = { name = c.name, label = c.name, v = c.v, class = c.class, me = c.name == me } end
+  local rh = ns.RowH() - 2
+  local y = -32
+  local cur = worthChar()
+  for i, e in ipairs(entries) do
+    local b = f.rows[i]
+    if not b then
+      b = CreateFrame("Button", nil, f)
+      b.hl = ns.Box(b, { radius = 8, fill = "sel" })
+      b.dot = ns.Dot(b, 8, "muted"); b.dot:SetPoint("LEFT", 10, 0)
+      b.text = ns.Text(b); b.text:SetPoint("LEFT", 24, 0)
+      b.val = ns.Text(b); b.val:SetPoint("RIGHT", -10, 0)
+      b:SetScript("OnEnter", function(self) self.hl:SetShown(true) end)
+      b:SetScript("OnLeave", function(self) self.hl:SetShown(self.on) end)
+      f.rows[i] = b
     end
-    table.sort(list, function(a, b) return a.v > b.v end)
-    local total = side == "in" and sum.inTotal or sum.outTotal
-    local rows = ovRows[side]
-    rows.head:SetText((side == "in" and "Money in  " or "Money out  ") .. money(side == "in" and total or -total, true))
-    local col = side == "in" and ns.Skin.good or ns.Skin.bad
-    for r, row in ipairs(rows) do
-      local e = list[r]
-      if r == #rows and #list > #rows then    -- fold what doesn't fit into one line
-        local rest = 0
-        for k = r, #list do rest = rest + list[k].v end
-        e = { label = (#list - r + 1) .. " more", v = rest }
-      end
-      if e then
+    if i == 2 then
+      f.sep:ClearAllPoints(); f.sep:SetPoint("TOPLEFT", 10, y - 3); f.sep:SetPoint("TOPRIGHT", -10, y - 3); f.sep:SetHeight(1)
+      f.sep:SetColorTexture(unpack(ns.Skin.line)); y = y - 8
+    end
+    b:ClearAllPoints(); b:SetPoint("TOPLEFT", 6, y); b:SetPoint("TOPRIGHT", -6, y); b:SetHeight(rh)
+    b.on = (e.name == cur)
+    b.hl:SetShown(b.on)
+    local A = ns.Skin.accent
+    b.text:SetText((e.label or "") .. (e.me and (ns.C.muted .. " · you|r") or ""))
+    if b.on then b.text:SetTextColor(A[1], A[2], A[3]) else local T = ns.Skin.text; b.text:SetTextColor(T[1], T[2], T[3]) end
+    b.val:SetText((b.on and ns.C.accent or ns.C.muted) .. ns.Money(math.floor(e.v / 10000) * 10000) .. "|r")
+    if e.name then b.dot.dot:SetRole(classColor(e.class)); b.dot:Show(); b.text:SetPoint("LEFT", 24, 0)
+    else b.dot:Hide(); b.text:SetPoint("LEFT", 10, 0) end
+    b:SetScript("OnClick", function() ns.db.opts.worthChar = e.name; f:Hide(); ns.RefreshLedgerUI() end)
+    b:Show()
+    y = y - rh
+  end
+  for i = #entries + 1, #f.rows do f.rows[i]:Hide() end
+  f.note:ClearAllPoints(); f.note:SetPoint("TOPLEFT", 14, y - 6)
+  f:SetSize(250, -y + 46)
+  f:ClearAllPoints(); f:SetPoint("TOPRIGHT", tiles.worth, "BOTTOMRIGHT", 0, -4)
+  f:SetScale((ns.db and ns.db.opts.scale) or 1)
+  f.t = 0
+  f:Show()
+end
+
+-- One side of the overview: header with the total, then category rows with icon and bar.
+local function buildCard(parent, side)
+  local card = ns.Panel(parent)
+  card.head = ns.Section(card, side == "in" and "Money in" or "Money out", 14, -12)
+  card.total = ns.Text(card, "GoldOracleFont_Header"); card.total:SetPoint("TOPRIGHT", -14, -11)
+  local line = card:CreateTexture(nil, "ARTWORK")
+  line:SetPoint("TOPLEFT", 1, -38); line:SetPoint("TOPRIGHT", -1, -38); line:SetHeight(1)
+  local lo = { Paint = function() line:SetColorTexture(unpack(ns.Skin.line)) end }; ns.Painted(lo); lo.Paint()
+  card.rows = {}
+  card.side = side
+  return card
+end
+
+local function cardRow(card, r)
+  local row = card.rows[r]
+  if row then return row end
+  row = CreateFrame("Frame", nil, card)
+  row:SetHeight(ns.RowH())
+  row.icon = ns.Icon(row, ns.RowH() - 6); row.icon:SetPoint("LEFT", 8, 0)
+  row.barF = CreateFrame("Frame", nil, row); row.barF:SetPoint("LEFT", ns.RowH() + 6, 0); row.barF:SetHeight(ns.RowH() - 8)
+  row.bar = ns.Box(row.barF, { radius = 7, fill = "good" })
+  row.lab = ns.Text(row); row.lab:SetPoint("LEFT", ns.RowH() + 12, 0)
+  row.val = ns.Text(row); row.val:SetPoint("RIGHT", -12, 0); row.val:SetJustifyH("RIGHT")
+  card.rows[r] = row
+  return row
+end
+
+local function refreshCard(card, sum)
+  local C = ns.C
+  local side = card.side
+  local list = {}
+  for _, c in ipairs(ns.MoneyCats) do
+    local v = sum.cats[c.key]
+    if c.side == side and v and v ~= 0 then list[#list + 1] = { key = c.key, label = c.label, v = math.abs(v) } end
+  end
+  table.sort(list, function(a, b) return a.v > b.v end)
+  local total = side == "in" and sum.inTotal or sum.outTotal
+  card.total:SetText(money(side == "in" and total or -total, true))
+  local H = card:GetHeight() or 200
+  local rh = ns.RowH()
+  local fit = math.max(1, math.floor((H - 46) / rh))
+  local W = (card:GetWidth() or 400)
+  local good, bad = ns.Skin.good, ns.Skin.bad
+  local col = side == "in" and good or bad
+  for r = 1, math.max(fit, #card.rows) do
+    local e = list[r]
+    if r == fit and #list > fit then
+      local rest = 0
+      for k = r, #list do rest = rest + list[k].v end
+      e = { key = "more", label = (#list - r + 1) .. " more", v = rest }
+    end
+    local row = (r <= fit) and cardRow(card, r) or card.rows[r]
+    if row then
+      if e and r <= fit then
+        row:ClearAllPoints(); row:SetPoint("TOPLEFT", 4, -44 - (r - 1) * rh); row:SetPoint("TOPRIGHT", card, "TOPRIGHT", -4, -44 - (r - 1) * rh)
         local share = total > 0 and e.v / total or 0
-        row.bar:SetWidth(math.max(1, (ovRows.colW) * share))
-        row.bar:SetColorTexture(col[1], col[2], col[3], 0.22)
+        row.icon:SetIcon("Interface\\Icons\\" .. (CAT_ICON[e.key] or "INV_Misc_QuestionMark")); row.icon:SetQuality(nil)
+        row.barF:SetWidth(math.max(4, (W * 0.62) * share))
+        row.bar:SetFill({ { col[1], col[2], col[3], 0.30 }, { col[1], col[2], col[3], 0.22 } })
         row.lab:SetText(e.label .. C.muted .. string.format("  %d%%|r", math.floor(share * 100 + 0.5)))
         row.val:SetText(ns.Money(e.v))
-        row.bar:Show(); row.lab:Show(); row.val:Show()
+        row:Show()
       else
-        row.bar:Hide(); row.lab:Hide(); row.val:Hide()
+        row:Hide()
       end
     end
-    if #list == 0 then
-      rows[1].lab:SetText(C.muted .. (side == "in" and "Nothing yet." or "Nothing yet.") .. "|r"); rows[1].lab:Show()
-    end
+  end
+  if #list == 0 then
+    local row = cardRow(card, 1)
+    row:ClearAllPoints(); row:SetPoint("TOPLEFT", 4, -44); row:SetPoint("TOPRIGHT", card, "TOPRIGHT", -4, -44)
+    row.icon:Hide(); row.barF:SetWidth(1); row.lab:SetText(C.muted .. "Nothing yet.|r"); row.val:SetText(""); row:Show()
+  else
+    for _, row in ipairs(card.rows) do row.icon:Show() end
   end
 end
 
@@ -381,7 +532,7 @@ local function txItems()
   for i = #tx, 1, -1 do
     local x = tx[i]
     local cat = ns.MoneyCatByKey[x.cat]
-    out[#out + 1] = { key = i, title = cat and cat.label or x.cat, cols = {
+    out[#out + 1] = { key = i, title = cat and cat.label or x.cat, icon = "Interface\\Icons\\" .. (CAT_ICON[x.cat] or "INV_Misc_QuestionMark"), cols = {
       when = date("%a %d %b %H:%M", x.t), char = x.char or "?", cat = cat and cat.label or x.cat,
       amt = money(x.amt, true), note = ns.C.muted .. (x.note or "") .. "|r" } }
   end
@@ -401,49 +552,108 @@ local function itemItems()
     local e = ns.nameByLower and ns.nameByLower[string.lower(it.name)]
     out[#out + 1] = { key = it.name, itemID = it.id or (e and e.id), title = it.name, cols = {
       name = it.name, sold = tostring(it.sold), earned = money(it.net), cost = it.cost > 0 and ns.Money(it.cost) or "-",
-      profit = money(it.net - it.cost, true), rate = left > 0 and string.format("%.0f%%", it.sold / left * 100) or "-",
+      profit = money(it.net - it.cost, true), rate = left > 0 and { bar = it.sold / left, color = "good", color2 = "text" } or "-",
       unsold = tostring(it.expired + it.cancelled) } }
   end
   return out
 end
 
+-- Daily totals of money in over the period, for the little trend on the card.
+local function dailyIn(days)
+  days = math.min(days or 14, 14)
+  local now = ns.Now()
+  local vals = {}
+  for i = 1, days do vals[i] = 0 end
+  for _, x in ipairs(ns.MoneyTransactions(now - days * 86400)) do
+    if x.amt > 0 then
+      local i = days - math.floor((now - x.t) / 86400)
+      if vals[i] then vals[i] = vals[i] + x.amt end
+    end
+  end
+  return vals
+end
+
 function ns.RefreshLedgerUI()
   if not win or not win:IsShown() then return end
+  local C = ns.C
   local sum = ns.MoneySummary(range)
-  local per = range and ("last " .. range .. " days") or "all time"
+  local per = range and (range .. " days") or "all time"
+  tiles.inT:SetLabel("Money in · " .. per); tiles.outT:SetLabel("Money out · " .. per); tiles.net:SetLabel("Net · " .. per)
   tiles.inT.value:SetText(money(sum.inTotal, true))
   tiles.outT.value:SetText(money(-sum.outTotal, true))
   tiles.net.value:SetText(money(sum.net, true))
-  local w = ns.db.money.worth
-  local cur = w[#w]
-  tiles.worth.value:SetText(cur and ns.Money(cur[2]) or (ns.C.muted .. "not yet|r"))
-  local chars = {}
+  local chars, top = {}, nil
   for name, c in pairs(sum.byChar) do
-    chars[#chars + 1] = string.format("%s: +%s / -%s", name, ns.Money(c.gain), ns.Money(c.spent))
+    chars[#chars + 1] = { name = name, gain = c.gain }
   end
-  table.sort(chars)
-  ns.SetTip(tiles.inT, "Money in, " .. per, #chars > 0 and ("By character:\n" .. table.concat(chars, "\n")) or "Nothing yet.")
-  ns.SetTip(tiles.outT, "Money out, " .. per, "Repairs, auction house, vendors, trades, mail, flights, training.")
-  ns.SetTip(tiles.net, "Net, " .. per, "Money in minus money out.")
-  ns.SetTip(tiles.worth, "Net worth now", cur and string.format("Gold %s + items %s (bags and banks of all characters, at market value)",
-    ns.Money(cur[3] or 0), ns.Money(cur[2] - (cur[3] or 0))) or "Recorded as you play.")
-  for k, b in pairs(chips) do
-    local on = (k == "r7" and range == 7) or (k == "r30" and range == 30) or (k == "rall" and range == nil) or k == "v" .. view
-    if on then b:LockHighlight() else b:UnlockHighlight() end
+  table.sort(chars, function(a, b) return a.gain > b.gain end)
+  local parts = {}
+  for i = 1, math.min(2, #chars) do parts[#parts + 1] = chars[i].name .. " " .. ns.ShortMoney(chars[i].gain) end
+  tiles.inT.sub:SetText(#parts > 0 and table.concat(parts, " · ") or C.muted .. "nothing yet|r")
+  tiles.inT:SetSpark(dailyIn(range), "good")
+  local big, bigV = nil, 0
+  for _, c in ipairs(ns.MoneyCats) do
+    local v = sum.cats[c.key]
+    if c.side == "out" and v and math.abs(v) > bigV then big, bigV = c.label, math.abs(v) end
   end
+  tiles.outT.sub:SetText(big and ("biggest: " .. string.lower(big)) or C.muted .. "nothing yet|r")
+  local days = range or math.max(1, (ns.Now() - (ns.db.money.since or ns.Now())) / 86400)
+  tiles.net.sub:SetText(string.format("about %s a day", ns.ShortMoney(math.abs(sum.net) / math.max(1, days))))
+  -- net worth: everyone or one character
+  local who = worthChar()
+  if who and not ns.db.chars[who] then who = nil; ns.db.opts.worthChar = nil end
+  local a = ns.Assets and ns.Assets() or { gold = 0, items = 0, byChar = {} }
+  local wv, wg, wi
+  if who and a.byChar and a.byChar[who] then wg, wi = a.byChar[who].gold, a.byChar[who].items
+  else wg, wi = a.gold or 0, a.items or 0 end
+  wv = wg + wi
+  tiles.worth:SetLabel("Net worth · " .. (who or "all characters"))
+  if tiles.worth.arrow then
+    tiles.worth.arrow:ClearAllPoints()
+    tiles.worth.arrow:SetPoint("LEFT", tiles.worth.label, "LEFT", (tiles.worth.label:GetStringWidth() or 100) + 4, 0)
+  end
+  tiles.worth.value:SetText(ns.Money(math.floor(wv / 10000) * 10000))
+  tiles.worth.sub:SetText(string.format("gold %s · items %s", ns.ShortMoney(wg), ns.ShortMoney(wi)))
+  local pts = worthPoints(who)
+  local spark = {}
+  for i = math.max(1, #pts - 7), #pts do spark[#spark + 1] = pts[i][2] end
+  tiles.worth:SetSpark(spark, "accent")
+  ns.SetTip(tiles.worth, "Net worth", "Click to show one character or all of them.")
+  periodSeg:Select(range or "all")
+  viewSeg:Select(view)
+  viewSeg:SetCount("tx", #ns.MoneyTransactions(range and (ns.Now() - range * 86400) or 0))
+  local nItems = 0
+  for _, it in pairs(ns.LedgerReport(range).items) do if it.sold > 0 or it.bought > 0 then nItems = nItems + 1 end end
+  viewSeg:SetCount("items", nItems)
+  viewSeg:ClearAllPoints(); viewSeg:SetPoint("TOPRIGHT", -12, win.top - tiles.inT.h - 10)
   for k, f in pairs(views) do if k == view then f:Show() else f:Hide() end end
-  hint:SetText(HINTS[view])
-  if view == "overview" then refreshOverview(sum)
+  if view == "overview" then refreshCard(ovCards["in"], sum); refreshCard(ovCards.out, sum)
   elseif view == "tx" then txList:SetItems(txItems(), "No gold changes recorded yet. They're recorded from now on as you play.")
   else itemList:SetItems(itemItems(), "No auction sales yet. Open your mailbox after auctions sell, expire or are won.") end
-  local pts = {}
-  for _, p in ipairs(w) do pts[#pts + 1] = { p[1], p[2] } end
-  -- end the line at your worth right now, so it shows from the first visit
-  local a = ns.Assets and ns.Assets()
-  if a and (not pts[#pts] or ns.Now() - pts[#pts][1] > 60) then pts[#pts + 1] = { ns.Now(), (a.gold or 0) + (a.items or 0) } end
-  chart:SetSeries(pts, { name = "net worth", span = 30 * 86400,
-    legend = "|cfff2cc59—|r net worth: gold on all characters + bags and banks at market value",
+  -- chart
+  local weekAgo, nowV
+  for _, p in ipairs(pts) do if p[1] <= ns.Now() - 7 * 86400 then weekAgo = p[2] end end
+  nowV = pts[#pts] and pts[#pts][2]
+  chartCard.title:SetText("Net worth · " .. (who or "all characters"))
+  if weekAgo and nowV and weekAgo > 0 then
+    local d = nowV / weekAgo - 1
+    chartCard.badge.text:SetText(string.format("%+.0f%% this week", d * 100))
+    local cc = ns.Color(d >= 0 and "good" or "bad")
+    chartCard.badge.text:SetTextColor(cc[1], cc[2], cc[3])
+    chartCard.badge.box.opts.fill = { cc[1], cc[2], cc[3], 0.16 }; chartCard.badge.box.opts.border = { cc[1], cc[2], cc[3], 0.6 }
+    chartCard.badge.box:Paint(); chartCard.badge:SetWidth((chartCard.badge.text:GetStringWidth() or 60) + 18); chartCard.badge:Show()
+  else
+    chartCard.badge:Hide()
+  end
+  chartCard.note:SetText(who and (who .. " only: gold + bags and bank at market value · wheel: zoom · drag: move")
+    or "gold on all characters + bags and banks at market value · wheel: zoom · drag: move")
+  chart:SetSeries(pts, { name = "net worth " .. (who or "all"), span = 30 * 86400, valueLabel = "net worth",
+    tip = function(pt) return pt.rebuilt and { C.muted .. "gold from the ledger, items as of later|r" } or nil end,
     emptyText = "Net worth is recorded as you play (every 30 minutes at most).\nCome back after a session or two." })
+  local n7 = #ns.MoneyTransactions(ns.Now() - 7 * 86400)
+  win.footer:Set({ { dot = "good", text = n7 .. " gold changes recorded this week" },
+    { dot = "accent", text = ns.db.money.lastBackup and ("Backup: " .. date("%a %H:%M", ns.db.money.lastBackup)) or "Backups by the companion" } },
+    HINTS[view])
 end
 
 -- for tests and slash commands
@@ -454,47 +664,64 @@ function ns.ToggleLedger()
     win = ns.Window("GoldOracleLedger", "ledger", "money in and out, all characters")
     local W, y = ns.WIN_W, win.top
     local tw = math.floor((W - 24 - 3 * 8) / 4)
-    tiles.inT = ns.Tile(win, 12, y, tw, "Money in", "good")
-    tiles.outT = ns.Tile(win, 12 + (tw + 8), y, tw, "Money out", "bad")
-    tiles.net = ns.Tile(win, 12 + 2 * (tw + 8), y, tw, "Net")
-    tiles.worth = ns.Tile(win, 12 + 3 * (tw + 8), y, tw, "Net worth (all characters)")
-    y = y - tiles.inT.h - 10
-    local x = 12
-    for _, d in ipairs({ { "r7", "7 days", 7 }, { "r30", "30 days", 30 }, { "rall", "All time", false } }) do
-      local b = ns.Button(win, d[2], 84, 26, "tab"); b:SetPoint("TOPLEFT", x, y); x = x + 88
-      b:SetScript("OnClick", function() range = d[3] or nil; ns.RefreshLedgerUI() end)
-      chips[d[1]] = b
-    end
-    x = W - 12
-    for i = 3, 1, -1 do
-      local d = ({ { "overview", "Overview" }, { "tx", "Transactions" }, { "items", "Auction items" } })[i]
-      local b = ns.Button(win, d[2], 120, 26, "tab"); b:SetPoint("TOPRIGHT", -(W - x), y); x = x - 124
-      b:SetScript("OnClick", function() view = d[1]; ns.RefreshLedgerUI() end)
-      chips["v" .. d[1]] = b
-    end
-    y = y - 32
-    hint = ns.Text(win, "GoldOracleFont_Muted"); hint:SetPoint("TOPLEFT", 12, y); hint:SetWidth(W - 24)
-    hint:SetJustifyH("LEFT")
-    y = y - 22
+    local th = 74
+    tiles.inT = ns.Tile(win, 12, y, tw, "Money in", "good", th)
+    tiles.outT = ns.Tile(win, 12 + (tw + 8), y, tw, "Money out", "bad", th)
+    tiles.net = ns.Tile(win, 12 + 2 * (tw + 8), y, tw, "Net", "accent", th)
+    tiles.worth = ns.Tile(win, 12 + 3 * (tw + 8), y, tw, "Net worth", "accent2", th)
+    tiles.worth:SetScript("OnClick", function() if dropdown and dropdown:IsShown() then dropdown:Hide() else showPicker() end end)
+    -- a small arrow says the card opens a menu
+    local arrow = tiles.worth:CreateTexture(nil, "OVERLAY")
+    arrow:SetSize(12, 12); arrow:SetPoint("LEFT", tiles.worth.label, "LEFT", 120, 0)
+    tiles.worth.arrow = arrow
+    local ao = { Paint = function()
+      if ns.MEDIA then arrow:SetTexture(ns.MEDIA .. "Arrow"); arrow:SetVertexColor(unpack(ns.Skin.muted)) else arrow:Hide() end
+    end }
+    ns.Painted(ao); ao.Paint()
+    y = y - th - 10
+    periodSeg = ns.Seg(win, { { key = 7, label = "7 days" }, { key = 30, label = "30 days" }, { key = "all", label = "All time" } },
+      function(k) range = (k ~= "all") and k or nil; ns.RefreshLedgerUI() end, { h = 32, pad = 28 })
+    periodSeg:SetPoint("TOPLEFT", 12, y)
+    viewSeg = ns.Seg(win, { { key = "overview", label = "Overview" }, { key = "tx", label = "Transactions" }, { key = "items", label = "Auction items" } },
+      function(k) view = k; ns.RefreshLedgerUI() end, { h = 32, pad = 26 })
+    viewSeg:SetPoint("TOPRIGHT", -12, y)
+    y = y - 42
     -- net worth chart along the bottom
     local CH = 190
-    chart = ns.Chart(win)
-    chart:SetPoint("BOTTOMLEFT", 12, 12); chart:SetPoint("BOTTOMRIGHT", -12, 12); chart:SetHeight(CH)
-    local h = ns.WIN_H + y - CH - 12 - 10
-    local rows = math.max(3, math.floor(h / ns.RowH()) - 1)
-    views.overview = buildOverview(win, 12, y, W - 24, h)
-    txList = ns.RowList(win, 12, y, W - 24, { rows = rows, cols = {
-      { key = "when", label = "When", w = 150 }, { key = "char", label = "Character", w = 110 },
+    chartCard = ns.Panel(win)
+    chartCard:SetPoint("BOTTOMLEFT", 12, ns.FOOT_H + 10); chartCard:SetPoint("BOTTOMRIGHT", -12, ns.FOOT_H + 10); chartCard:SetHeight(CH)
+    chartCard.title = ns.Section(chartCard, "Net worth", 14, -12)
+    chartCard.badge = CreateFrame("Frame", nil, chartCard); chartCard.badge:SetSize(90, 19)
+    chartCard.badge.box = ns.Box(chartCard.badge, { radius = 10, fill = "sel", border = "selBorder" })
+    chartCard.badge.text = ns.Text(chartCard.badge, "GoldOracleFont_Small"); chartCard.badge.text:SetPoint("CENTER")
+    chartCard.badge:SetPoint("LEFT", chartCard.title, "RIGHT", 10, 0)
+    chartCard.note = ns.Text(chartCard, "GoldOracleFont_Small"); chartCard.note:SetPoint("TOPRIGHT", -14, -14)
+    chart = ns.Chart(chartCard)
+    chart:SetPoint("TOPLEFT", 0, -30); chart:SetPoint("BOTTOMRIGHT", 0, 0)
+    -- no volume strip here: dates right under the line, values on the right
+    chart.plot:ClearAllPoints(); chart.plot:SetPoint("TOPLEFT", 16, -8); chart.plot:SetPoint("BOTTOMRIGHT", -62, 26)
+    local h = ns.WIN_H + y - CH - (ns.FOOT_H + 10) - 12
+    local rows = math.max(3, math.floor((h - 30) / ns.RowH()))
+    local ov = CreateFrame("Frame", nil, win)
+    ov:SetPoint("TOPLEFT", 12, y); ov:SetSize(W - 24, h)
+    ovCards = { ["in"] = buildCard(ov, "in"), out = buildCard(ov, "out") }
+    local half = math.floor((W - 24 - 10) / 2)
+    ovCards["in"]:SetPoint("TOPLEFT", 0, 0); ovCards["in"]:SetSize(half, h)
+    ovCards.out:SetPoint("TOPLEFT", half + 10, 0); ovCards.out:SetSize(half, h)
+    views.overview = ov
+    txList = ns.RowList(win, 12, y, W - 24, { rows = rows, icon = true, cols = {
+      { key = "when", label = "When", w = 140 }, { key = "char", label = "Character", w = 110 },
       { key = "cat", label = "Category", w = 190 }, { key = "amt", label = "Amount", w = 110, justify = "RIGHT" },
-      { key = "note", label = "Note", w = W - 24 - 150 - 110 - 190 - 110 - 50 } } })
+      { key = "note", label = "Note", w = W - 24 - 140 - 110 - 190 - 110 - 90 } } })
     views.tx = txList.frame
     itemList = ns.RowList(win, 12, y, W - 24, { rows = rows, icon = true, cols = {
-      { key = "name", label = "Item", w = 210 }, { key = "sold", label = "Sold", w = 60, justify = "RIGHT" },
-      { key = "earned", label = "Earned", w = 110, justify = "RIGHT" }, { key = "cost", label = "Cost", w = 100, justify = "RIGHT" },
-      { key = "profit", label = "Profit", w = 110, justify = "RIGHT" }, { key = "rate", label = "Sold rate", w = 80, justify = "RIGHT" },
-      { key = "unsold", label = "Unsold", w = 60, justify = "RIGHT" } } })
+      { key = "name", label = "Item", w = 200 }, { key = "sold", label = "Sold", w = 56, justify = "RIGHT" },
+      { key = "earned", label = "Earned", w = 106, justify = "RIGHT" }, { key = "cost", label = "Cost", w = 96, justify = "RIGHT" },
+      { key = "profit", label = "Profit", w = 106, justify = "RIGHT" }, { key = "rate", label = "Sold rate", w = 86, padL = 14 },
+      { key = "unsold", label = "Unsold", w = 56, justify = "RIGHT" } } })
     views.items = itemList.frame
     win:HookScript("OnShow", function() ns.RecordWorth(); ns.RefreshLedgerUI() end)
+    win:HookScript("OnHide", function() if dropdown then dropdown:Hide() end end)
   end
   if win:IsShown() then win:Hide() else win:Show(); ns.RefreshLedgerUI() end
 end

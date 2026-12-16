@@ -21,6 +21,8 @@ local function affects(ev, id)
   return info and k.cats and k.cats[info.cat] or false
 end
 
+ns.EventAffects = affects
+
 -- Demand shape around an event: rises over 7 days (or ev.ramp), peaks at the event, fades
 -- over 3. An event with an end (holidays) stays at its peak until it ends, then fades.
 local function shape(t, ev)
@@ -118,67 +120,144 @@ function ns.EventCommand(rest)
 end
 
 -- Calendar window -----------------------------------------------------------------------
-local dlg, listText, nameBox, dateBox, itemsBox, kindBtns, chosenKind, resetChk
+local dlg, cards, nameBox, dateBox, itemsBox, itemsLabel, kindSeg, chosenKind, resetTg, moreText
+local KIND_ROLE = { holiday = "accent2", raid = "accent", fire = "bad", launch = "good", custom = "muted" }
+local EFFECT = {
+  raid = "Flasks, potions, elixirs and elementals up", fire = "Fire resistance materials up",
+  launch = "Herbs, ore, bars, cloth and leather up", custom = "Your chosen items up",
+}
+
+local function countdown(ev, now)
+  local s, e = ev.t, ev.endT or ev.t
+  if s <= now and e >= now then return "now", "bad" end
+  local d = (s - now) / DAY
+  if d < 1 and date("%d", s) == date("%d", now) then return "today", "good" end
+  if d < 2 then return "tomorrow", "good" end
+  return "in " .. math.floor(d + 0.5) .. " days", "muted"
+end
+
+local function eventCard(parent)
+  local c = ns.Panel(parent, { radius = 12 })
+  c:SetHeight(56)
+  c.stripe = CreateFrame("Frame", nil, c); c.stripe:SetSize(8, 36); c.stripe:SetPoint("LEFT", 14, 0)
+  c.stripe.box = ns.Box(c.stripe, { radius = 4, fill = "accent" })
+  c.name = ns.Text(c, "GoldOracleFont_Header"); c.name:SetPoint("TOPLEFT", 34, -10); c.name:SetPoint("TOPRIGHT", -110, -10)
+  c.name:SetJustifyH("LEFT"); c.name:SetWordWrap(false)
+  c.line = ns.Text(c, "GoldOracleFont_Muted"); c.line:SetPoint("TOPLEFT", 34, -31); c.line:SetPoint("TOPRIGHT", -110, -31)
+  c.line:SetJustifyH("LEFT"); c.line:SetWordWrap(false)
+  c.badge = CreateFrame("Frame", nil, c); c.badge:SetSize(80, 20); c.badge:SetPoint("RIGHT", -14, 0)
+  c.badge.box = ns.Box(c.badge, { radius = 10, fill = "sel", border = "selBorder" })
+  c.badge.text = ns.Text(c.badge, "GoldOracleFont_Small"); c.badge.text:SetPoint("CENTER")
+  c:EnableMouse(true)
+  c:SetScript("OnMouseUp", function(self, btn)
+    if btn == "RightButton" and self.index then
+      local i = self.index
+      ns.Menu({ { text = "Remove this event", func = function()
+        local ev = table.remove(ns.db.events, i)
+        if ev then ns.Print("Removed event: " .. ev.name) end
+        ns.RefreshEventsUI()
+        if ns.RefreshUI then ns.RefreshUI() end
+      end } }, self.evName)
+    end
+  end)
+  return c
+end
+
 function ns.RefreshEventsUI()
   if not dlg or not dlg:IsShown() then return end
-  local lines = {}
+  local now = ns.Now()
+  local C = ns.C
+  local list = {}
   for i, ev in ipairs(ns.db.events) do
-    lines[#lines + 1] = string.format("%d. %s  |cffffffff%s|r  |cff9aa0ac%s%s|r", i, date("%a %d %b %H:%M", ev.t), ev.name,
-      (ns.EventKinds[ev.kind] or {}).label or ev.kind, ev.auto and ", from a blue post (/go event remove " .. i .. " if wrong)" or "")
+    if (ev.endT or ev.t) >= now then list[#list + 1] = { ev = ev, index = i } end
   end
-  if #lines == 0 then lines[1] = "|cff9aa0acNo events of your own yet.|r" end
-  for _, r in ipairs(ns.Roadmap or {}) do
-    lines[#lines + 1] = string.format("   |cff9aa0ac%s (announced, no date):|r %s", r.when, r.what)
+  if ns.db.opts.raidResetEvent ~= false then
+    local r = nextReset(now)
+    list[#list + 1] = { ev = { name = "Weekly raid reset", t = r, kind = "reset", weekly = true } }
   end
-  for _, ev in ipairs(ns.UpcomingEvents()) do
-    if ev.weekly and ev.t > ns.Now() then
-      lines[#lines + 1] = string.format("   %s  Weekly raid reset |cff9aa0ac(built in)|r", date("%a %d %b %H:%M", ev.t))
+  for _, rm in ipairs(ns.Roadmap or {}) do
+    list[#list + 1] = { ev = { name = rm.what, kind = "custom", roadmap = rm.when, t = math.huge } }
+  end
+  table.sort(list, function(a, b) return a.ev.t < b.ev.t end)
+  for i, card in ipairs(cards) do
+    local it = list[i]
+    if it then
+      local ev = it.ev
+      local role = ev.weekly and "muted" or (KIND_ROLE[ev.kind] or "muted")
+      card.stripe.box:SetFill(role)
+      local src = ev.weekly and "built in" or (ev.roadmap and "announced" or (ev.kind == "holiday" and "calendar" or (ev.auto and "blue post" or "your event")))
+      card.name:SetText(ev.name .. " " .. C.muted .. "· " .. src .. "|r")
+      local when
+      if ev.roadmap then when = ev.roadmap
+      elseif ev.endT then
+        when = (ev.t <= now) and ("until " .. date("%a %d %b", ev.endT)) or (date("%a %d %b", ev.t) .. " – " .. date("%a %d %b", ev.endT))
+      else when = date("%a %d %b %H:%M", ev.t) end
+      local effect = ev.weekly and "Consumables sell best the evening before" or (ev.line or EFFECT[ev.kind])
+      if ev.kind == "holiday" then
+        for _, h in ipairs(ns.HolidayEffects or {}) do
+          for _, w in ipairs(h.words) do if string.lower(ev.name):find(w, 1, true) then effect = effect or (h.label .. ": related items up") end end
+        end
+        effect = effect or "Related items up"
+      end
+      card.line:SetText(when .. (effect and (" · " .. effect) or ""))
+      local txt, brole = "no date", "muted"
+      if not ev.roadmap then txt, brole = countdown(ev, now) end
+      local bc = ns.Color(brole)
+      card.badge.text:SetText(txt); card.badge.text:SetTextColor(bc[1], bc[2], bc[3])
+      card.badge.box.opts.fill = { bc[1], bc[2], bc[3], 0.15 }; card.badge.box.opts.border = { bc[1], bc[2], bc[3], 0.55 }
+      card.badge.box:Paint(); card.badge:SetWidth((card.badge.text:GetStringWidth() or 50) + 22)
+      card.index, card.evName = it.index, ev.name
+      card:Show()
+    else
+      card:Hide()
     end
   end
-  listText:SetText(table.concat(lines, "\n"))
-  for k, b in pairs(kindBtns) do if k == chosenKind then b:LockHighlight() else b:UnlockHighlight() end end
-  resetChk:SetChecked(ns.db.opts.raidResetEvent ~= false)
+  moreText:SetText(#list > #cards and (C.muted .. (#list - #cards) .. " more: /go event list|r") or "")
+  if #list == 0 then cards[1]:Show(); cards[1].name:SetText(C.muted .. "Nothing coming up.|r"); cards[1].line:SetText(""); cards[1].badge:Hide() end
+  kindSeg:Select(chosenKind)
+  itemsBox:SetShown(chosenKind == "custom"); itemsLabel:SetShown(chosenKind == "custom")
+  resetTg:SetChecked(ns.db.opts.raidResetEvent ~= false)
 end
 
 function ns.ToggleEvents()
   if not dlg then
-    dlg = CreateFrame("Frame", "GoldOracleEvents", UIParent, "BackdropTemplate")
-    dlg:SetSize(520, 380); dlg:SetPoint("CENTER"); ns.Backdrop(dlg, ns.Skin.bg)
-    dlg:SetFrameStrata("FULLSCREEN_DIALOG")
-    dlg:SetMovable(true); dlg:EnableMouse(true); dlg:RegisterForDrag("LeftButton")
-    dlg:SetScript("OnDragStart", dlg.StartMoving); dlg:SetScript("OnDragStop", dlg.StopMovingOrSizing)
-    tinsert(UISpecialFrames, "GoldOracleEvents")
-    local t = dlg:CreateFontString(nil, "OVERLAY", "GoldOracleFont_Title"); t:SetPoint("TOPLEFT", 12, -10); t:SetText("Event calendar")
-    local close = ns.Button(dlg, "x", 22, 20); close:SetPoint("TOPRIGHT", -6, -6)
-    close:SetScript("OnClick", function() dlg:Hide() end)
-    listText = dlg:CreateFontString(nil, "OVERLAY", "GoldOracleFont_Body")
-    listText:SetPoint("TOPLEFT", 14, -34); listText:SetWidth(490); listText:SetJustifyH("LEFT"); listText:SetSpacing(3)
-    resetChk = CreateFrame("CheckButton", nil, dlg, "UICheckButtonTemplate")
-    resetChk:SetPoint("BOTTOMLEFT", 10, 118)
-    resetChk:SetScript("OnClick", function(self) ns.db.opts.raidResetEvent = self:GetChecked() and true or false; ns.RefreshEventsUI() end)
-    local rl = dlg:CreateFontString(nil, "OVERLAY", "GoldOracleFont_Body"); rl:SetPoint("LEFT", resetChk, "RIGHT", 2, 0)
-    rl:SetText("Weekly raid resets (consumables pick up before reset)")
-    local function box(w, x, y, label)
-      local l = dlg:CreateFontString(nil, "OVERLAY", "GoldOracleFont_Label"); l:SetPoint("BOTTOMLEFT", x, y + 22); l:SetText(label)
-      local e = CreateFrame("EditBox", nil, dlg, "InputBoxTemplate")
-      e:SetSize(w, 20); e:SetPoint("BOTTOMLEFT", x + 4, y); e:SetAutoFocus(false)
-      e:SetScript("OnEscapePressed", e.ClearFocus); e:SetScript("OnEnterPressed", e.ClearFocus)
-      return e
+    dlg = ns.DialogFrame("GoldOracleEvents", 580, 668, "Event calendar")
+    ns.Section(dlg, "Coming up", 18, -60)
+    cards = {}
+    for i = 1, 5 do
+      local c = eventCard(dlg)
+      c:SetPoint("TOPLEFT", 18, -86 - (i - 1) * 62); c:SetPoint("TOPRIGHT", dlg, "TOPRIGHT", -18, -86 - (i - 1) * 62)
+      cards[i] = c
     end
-    nameBox = box(200, 12, 76, "Name")
-    dateBox = box(130, 230, 76, "Date (YYYY-MM-DD HH:MM)")
-    itemsBox = box(360, 12, 42, "Items, custom only (names or IDs, comma separated)")
-    kindBtns, chosenKind = {}, "raid"
+    moreText = ns.Text(dlg, "GoldOracleFont_Small"); moreText:SetPoint("TOPRIGHT", -20, -62)
+    local y = -86 - 5 * 62 - 2
+    resetTg = ns.Toggle(dlg, function(on) ns.db.opts.raidResetEvent = on; ns.RefreshEventsUI(); if ns.RefreshUI then ns.RefreshUI() end end)
+    resetTg:SetPoint("TOPLEFT", 22, y - 4)
+    local rl = ns.Text(dlg, "GoldOracleFont_Body"); rl:SetPoint("LEFT", resetTg, "RIGHT", 10, 0); rl:SetText("Include weekly raid resets")
+    y = y - 38
+    ns.Section(dlg, "Add an event", 18, y)
+    y = y - 26
+    local form = ns.Panel(dlg)
+    form:SetPoint("TOPLEFT", 18, y); form:SetPoint("TOPRIGHT", dlg, "TOPRIGHT", -18, y); form:SetHeight(164)
+    local nl = ns.Text(form, "GoldOracleFont_Small"); nl:SetPoint("TOPLEFT", 14, -12); nl:SetText("NAME")
+    nameBox = ns.EditBox(form, 330, 30); nameBox:SetPoint("TOPLEFT", 12, -28)
+    local dl = ns.Text(form, "GoldOracleFont_Small"); dl:SetPoint("TOPLEFT", 356, -12); dl:SetText("DATE (YYYY-MM-DD HH:MM)")
+    dateBox = ns.EditBox(form, 170, 30); dateBox:SetPoint("TOPLEFT", 354, -28)
+    local kl = ns.Text(form, "GoldOracleFont_Small"); kl:SetPoint("TOPLEFT", 14, -70); kl:SetText("KIND")
+    chosenKind = "raid"
+    local segItems = {}
     for _, k in ipairs({ "raid", "fire", "launch", "custom" }) do
-      local b = ns.Button(dlg, ns.EventKinds[k].label:match("^(%S+)"), 60, 20)
-      kindBtns[k] = b
-      b:SetScript("OnClick", function() chosenKind = k; ns.RefreshEventsUI() end)
+      segItems[#segItems + 1] = { key = k, label = ns.EventKinds[k].label:match("^(%S+)"):gsub("/", "") }
     end
-    -- lay the kind buttons out in a 2x2 grid
-    kindBtns.raid:SetPoint("BOTTOMLEFT", 384, 98); kindBtns.fire:SetPoint("BOTTOMLEFT", 448, 98)
-    kindBtns.launch:SetPoint("BOTTOMLEFT", 384, 74); kindBtns.custom:SetPoint("BOTTOMLEFT", 448, 74)
-    local add = ns.Button(dlg, "Add event", 110, 22); add:SetPoint("BOTTOMRIGHT", -12, 10)
-    add:SetBackdropBorderColor(1, 0.82, 0.2, 1)
+    kindSeg = ns.Seg(form, segItems, function(k) chosenKind = k; ns.RefreshEventsUI() end, { h = 30, pad = 26 })
+    kindSeg:SetPoint("TOPLEFT", 12, -86)
+    itemsLabel = ns.Text(form, "GoldOracleFont_Small"); itemsLabel:SetPoint("TOPLEFT", 14, -126); itemsLabel:SetText("ITEMS")
+    itemsBox = ns.EditBox(form, 300, 30); itemsBox:SetPoint("TOPLEFT", 60, -120)
+    local ip = ns.Text(itemsBox, "GoldOracleFont_Muted"); ip:SetPoint("LEFT", 10, 0); ip:SetText("names or IDs, comma separated")
+    itemsBox:HookScript("OnEditFocusGained", function() ip:Hide() end)
+    itemsBox:HookScript("OnEditFocusLost", function(self) ip:SetShown(self:GetText() == "") end)
+    local add = ns.Button(form, "Add event", 110, 30, "primary")
+    add:SetPoint("BOTTOMRIGHT", -12, 14)
     add:SetScript("OnClick", function()
       local tm = ns.ParseDate(dateBox:GetText())
       if not tm then ns.Print("Date must look like 2026-12-20 or 2026-12-20 18:00"); return end
@@ -195,8 +274,8 @@ function ns.ToggleEvents()
       ns.AddEvent(name ~= "" and name or ns.EventKinds[chosenKind].label, tm, chosenKind, items)
       nameBox:SetText(""); dateBox:SetText(""); itemsBox:SetText("")
     end)
-    local hint = dlg:CreateFontString(nil, "OVERLAY", "GoldOracleFont_Muted")
-    hint:SetPoint("BOTTOMLEFT", 14, 16); hint:SetText("Remove an event: /go event remove <number>")
+    local hint = ns.Text(dlg, "GoldOracleFont_Small")
+    hint:SetPoint("BOTTOMLEFT", 20, 16); hint:SetText("Right-click an event to remove it · holidays come from the in-game calendar")
     dlg:Hide()
   end
   if dlg:IsShown() then dlg:Hide() else dlg:Show(); ns.RefreshEventsUI() end

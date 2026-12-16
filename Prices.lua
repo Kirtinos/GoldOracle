@@ -17,8 +17,11 @@ function ns.CompactPrices(h, now)
       if smp[1] < cut then
         local d = math.floor(smp[1] / 86400)
         local e = day[d]
-        if not e then e = { math.min(d * 86400 + 43200, cut - 1), smp[2] }; day[d] = e; out[#out + 1] = e
-        elseif smp[2] < e[2] then e[2] = smp[2] end
+        if not e then e = { math.min(d * 86400 + 43200, cut - 1), smp[2], smp[3], smp[4] }; day[d] = e; out[#out + 1] = e
+        else
+          if smp[2] < e[2] then e[2] = smp[2]; if smp[4] then e[4] = smp[4] end end
+          if smp[3] and (not e[3] or smp[3] > e[3]) then e[3] = smp[3] end
+        end
       else
         out[#out + 1] = smp
       end
@@ -32,7 +35,8 @@ end
 local MIN_GAP = 600            -- keep at most one sample per item every 10 minutes
 local FULLSCAN_COOLDOWN = 15 * 60
 
-function ns.RecordPrice(id, unitPrice, name)
+-- qty: how many were listed when the price was read (for the chart's volume bars)
+function ns.RecordPrice(id, unitPrice, name, qty)
   if not id or not unitPrice or unitPrice <= 0 then return end
   local db = ns.db
   -- Prices seen at Blackwater are kept apart so they don't mix with your faction house's.
@@ -49,8 +53,9 @@ function ns.RecordPrice(id, unitPrice, name)
   local last = h[#h]
   if last and now - last[1] < MIN_GAP then
     last[2] = math.min(last[2], unitPrice)   -- same window: keep the cheapest seen
+    if qty and (not last[3] or qty > last[3]) then last[3] = qty end
   else
-    h[#h + 1] = { now, unitPrice }
+    h[#h + 1] = { now, unitPrice, qty }
     if #h > MAX_SAMPLES then ns.CompactPrices(h, now) end
   end
 end
@@ -60,17 +65,18 @@ end
 function ns.OnCommodityResults(itemID)
   if not itemID or not C_AuctionHouse.GetNumCommoditySearchResults then return end
   local n = C_AuctionHouse.GetNumCommoditySearchResults(itemID)
-  local rows, cheapest = {}, nil
+  local rows, cheapest, listed = {}, nil, 0
   for i = 1, n do
     local r = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, i)
     if r and r.unitPrice then
       local mine = r.containsOwnerItem or r.containsAccountItem
       rows[#rows + 1] = { p = r.unitPrice, q = r.quantity or 1, aid = r.auctionID, mine = mine }
       if not mine and (not cheapest or r.unitPrice < cheapest) then cheapest = r.unitPrice end
+      listed = listed + (r.quantity or 1)
       if not mine and ns.OperationsOnListing then ns.OperationsOnListing(itemID, r.unitPrice, r.quantity or 1) end
     end
   end
-  if cheapest then ns.RecordPrice(itemID, cheapest) end
+  if cheapest then ns.RecordPrice(itemID, cheapest, nil, listed) end
   if ns.RecordDepth then ns.RecordDepth(itemID, rows) end
   if ns.OnBuyResults then ns.OnBuyResults(itemID, true) end
   if not ns.scanning and ns.OperationsEndScan then ns.OperationsEndScan() end
@@ -80,18 +86,19 @@ end
 function ns.OnItemResults(itemKey)
   if not itemKey or not C_AuctionHouse.GetNumItemSearchResults then return end
   local n = C_AuctionHouse.GetNumItemSearchResults(itemKey)
-  local best, rows = nil, {}
+  local best, rows, listed = nil, {}, 0
   for i = 1, n do
     local r = C_AuctionHouse.GetItemSearchResultInfo(itemKey, i)
     if r and r.buyoutAmount then
       local mine = r.containsOwnerItem or r.containsAccountItem
       local q = r.quantity or 1
       rows[#rows + 1] = { p = r.buyoutAmount / q, q = q, aid = r.auctionID, mine = mine, total = r.buyoutAmount }
+      listed = listed + q
       if not mine and (not best or r.buyoutAmount < best) then best = r.buyoutAmount end
       if not mine and ns.OperationsOnListing then ns.OperationsOnListing(itemKey.itemID, r.buyoutAmount / q, q) end
     end
   end
-  if best then ns.RecordPrice(itemKey.itemID, best) end
+  if best then ns.RecordPrice(itemKey.itemID, best, nil, listed) end
   if ns.RecordDepth then ns.RecordDepth(itemKey.itemID, rows) end
   if ns.OnBuyResults then ns.OnBuyResults(itemKey.itemID, false) end
   if not ns.scanning and ns.OperationsEndScan then ns.OperationsEndScan() end
@@ -109,7 +116,7 @@ function ns.OnReplicateList()
   local n = C_AuctionHouse.GetNumReplicateItems and C_AuctionHouse.GetNumReplicateItems() or 0
   if n == 0 then return end
   replicating, ns.fullPending = true, nil
-  local best, names = {}, {}
+  local best, names, qty = {}, {}, {}
   if ns.OperationsBeginScan then ns.OperationsBeginScan("full scan") end
   local me = UnitName and UnitName("player")
   if ns.ProgressTotal then
@@ -119,7 +126,7 @@ function ns.OnReplicateList()
   local function finish()
     local c = 0
     for id, p in pairs(best) do
-      if ns.db.watch[id] or ns.Items[id] or ns.FallbackPrice[id] or ns.db.opts.recordAll then ns.RecordPrice(id, p, names[id]) end
+      if ns.db.watch[id] or ns.Items[id] or ns.FallbackPrice[id] or ns.db.opts.recordAll then ns.RecordPrice(id, p, names[id], qty[id]) end
       if names[id] and not ns.Items[id] then ns.db.names[id] = names[id] end
       c = c + 1
     end
@@ -127,7 +134,6 @@ function ns.OnReplicateList()
     ns.Print(string.format("Full scan read %d listings of %d items.", n, c))
     if ns.OperationsEndScan then ns.OperationsEndScan() end
     if ns.ProgressDone then ns.ProgressDone(string.format("Full scan done: %d items, %d deal(s)", c, #(ns.deals or {}))) end
-    if ns.RefreshFarmUI then ns.RefreshFarmUI() end
     if ns.RefreshUI then ns.RefreshUI() end
     ns.BuildNameIndex()
   end
@@ -143,6 +149,7 @@ function ns.OnReplicateList()
       local name, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(k)
       if itemID and buyout and buyout > 0 and count and count > 0 then
         local unit = buyout / count
+        qty[itemID] = (qty[itemID] or 0) + count
         if owner ~= me and ns.OperationsOnListing then ns.OperationsOnListing(itemID, unit, count, name) end
         if not best[itemID] or unit < best[itemID] then best[itemID] = unit; names[itemID] = name end
       end

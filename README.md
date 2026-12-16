@@ -10,11 +10,14 @@ in game and estimates whether item prices will rise or fall over the next ~7 day
 3. Type `/go` to see every command, or click the gold coin on the minimap.
 
 ## Windows
-GoldOracle is one window with tabs: **Forecast, Farms, Operations, Ledger, Plan**. Open it
-with the minimap coin (left-click opens or closes it, right-click goes to Operations, drag
-to move it) or `/go show`. All tabs share one position, so drag the window once and it
-stays put. The Forecast tab starts with four tiles: goal progress, deals waiting,
-forecast track record and how old the market data is. Escape closes it.
+GoldOracle is one window with tabs: **Forecast, Operations, Ledger** (and **Tools** when a
+tool module is on). Open it with the minimap coin (left-click opens or closes it,
+right-click goes to Operations, drag to move it) or `/go show`. All tabs share one
+position, so drag the window once and it stays put. Each tab starts with four summary
+cards. Escape closes it.
+
+The Farms and Plan tabs were removed in v0.18. The farm data is still used behind the
+scenes (a blue post about Felwood is linked to Felwood's herbs).
 
 ## Getting the hotfix news in
 Addons can't use the internet, so there are two ways:
@@ -115,29 +118,28 @@ age. Each item's forecast panel shows the changes that touched it.
 - `/go history Gromsblood` lists the changes for one item.
 - New hotfixes keep coming in through the companion or `/go paste` as before.
 
-## Look and feel (v0.10)
-- **Settings** (header button): text size (11-20), window size, colour theme (Gold,
-  Arcane, Horde, Frost) and body font (clean Arial or classic Friz). Text size and
-  window size apply at once. Colours and row spacing fully update after `/reload`.
-  Also `/go set fontsize 15`, `/go set scale 110`, `/go set theme frost`.
-- **Lists** (Forecast, Farms, Operations, Tools): item icons, scroll with the mouse
-  wheel, and click a column header to sort.
+## Look and feel (v0.18)
+- **Rounded, soft windows** with dark cards on a coloured background and a soft shadow
+  in the bottom-right corner.
+- **Settings** (header button):
+  - **Theme:** Gold (amber to burnt orange), Horde (Horde red), Arcane (deep purple) or
+    Frost (deep blue). Click a preview card; it switches straight away, no `/reload`.
+  - **Text size** (11-20), **window size** and **body font** (clean Arial or classic
+    Friz). These also apply at once; a new text size spaces the list rows after `/reload`.
+  - Optional modules with on/off switches.
+  - Also `/go set fontsize 15`, `/go set scale 110`, `/go set theme frost`.
+- **Lists** (Forecast, Operations, Ledger, Tools): item icons with a quality-coloured ring,
+  scroll with the mouse wheel, and click a column header to sort.
   - Hover a row for the item tooltip.
   - Shift-click a row to link the item in chat.
-  - Right-click a row for options: explain, search on the AH, watch, price alerts,
-    start a farm session, cancel an undercut auction.
+  - Right-click a row for options: price chart, explain, watch, price alerts, find on the
+    auction house, cancel an undercut auction.
   - Double-click a deal in Operations to find it.
-- **Forecast tab:**
-  - Filters for All, Buy, Sell, Rising, Falling and Watched, plus a search box.
-  - Click an item to see its full reasoning in the panel below.
-  - The four tiles at the top are clickable shortcuts.
-- **Progress bar:** price checks, snipe passes, crafting price checks and full scans
-  show a bar with the item being checked, a count, the time left and deals found so
-  far. The X stops the scan, and whatever was already checked is still used.
-  - The bar sits above the GoldOracle window, or above the auction house if
-    GoldOracle is closed.
-  - Full scans are now read in chunks, so the game no longer freezes while a big
-    auction house is processed.
+- **Forecast tab:** filter pills with counts (All, Buy, Sell, Rising, Falling, Watched,
+  New posts), a details card with one row per reason and a small chart (click it for the
+  big one). Drag the handle between the list and the details to resize them.
+- **Event calendar:** upcoming events as cards with a countdown. Right-click one to
+  remove it.
 
 ## Updating the addon (your history is kept)
 To update, close WoW, delete the old `GoldOracle` folder in AddOns, unzip the new one
@@ -146,8 +148,10 @@ and start WoW. Nothing is lost, because none of your history lives in the addon 
 **From v0.16.2 on, unzip over the old folder and `/reload` is enough.** WoW only loads
 files that existed when the game started, so updates no longer add files: v0.16.2 added
 six spare files that later versions fill in. v0.16.2 itself is the last update that needs
-a full restart. If a /reload ever isn't enough, GoldOracle says so ("Update not finished:
-restart WoW"); your data is always safe on disk.
+a full restart. **v0.18 is the next one:** it adds images (rounded corners) and one file,
+so restart WoW once after installing it. If a /reload ever isn't enough, GoldOracle says so
+("Update not finished: restart WoW"); your data is always safe on disk. Until the restart
+the windows just have square corners.
 
 | What | Where it's kept |
 |---|---|
@@ -196,7 +200,9 @@ lots of undercutting read a little high.
 
 **Tiles:** money in, money out and net for the chosen period (7 days, 30 days, all time),
 and your net worth now: gold on all characters plus what their bags and banks are worth
-at market value. Hover a tile for details (money in shows each character).
+at market value. **Click the net worth card** to show one character instead (every
+character you've logged in with GoldOracle on); the chart follows. A character's own
+history starts in v0.18; before that its gold is rebuilt from the ledger.
 
 **Overview:** money in and money out by category, biggest first, with bars.
 - In: Herbalism, Mining, Skinning, Cloth, Enchanting materials, Potions/flasks/elixirs,
@@ -235,35 +241,6 @@ real price, from your scans or the market data, and adjusts itself:
 simply guessing "no change", so you can tell whether the forecasts are worth
 following. Each item's tooltip shows its own track record. `/go weights reset` starts
 the learning over.
-
-## Gold planner
-`/go plan` (or the Plan button). Set it up once:
-1. **Goal:**
-   - **Gold amount:** for example 1000.
-   - **An item:** name, ID, or shift-click it into the box, plus how many.
-   - **Weekly raid kit:** what you use per raid night, for example
-     `Flask of the Titans x1, Major Healing Potion x4`, plus raid nights per week.
-     The Caster, Healer, Melee and Tank buttons fill in a starting kit.
-2. **Deadline** in days (optional) and **hours per day** you can play.
-3. **World PvP risk:** instances and quiet spots only, avoid high-risk zones, or any zone.
-4. Whether items in your bags and bank count as money.
-
-The plan shows:
-- **What you have:** gold on all your characters plus your bags and bank, valued at what
-  they'd sell for after the cut. Each character is counted after you log in on it, and
-  the bank after you open it once.
-- **What to sell first** and **today's deals** from the Operations window.
-- **A daily schedule:** the best farms for your class, skills and risk limit. Each farm
-  only gets as many hours a day as its market can absorb, then the plan moves to the
-  next farm. Your recent flipping profit is added in.
-- **When you'll be done.** With a deadline it says whether you're on track, and if not,
-  how many hours a day it would take or that riskier zones would help.
-- **For items:** whether to buy now or wait, from the price forecast.
-- **For raid kits:** the weekly cost at next week's forecast prices, and how many hours
-  of farming that is.
-
-The plan updates itself as prices, your farming sessions and your gold change. Your
-progress is shown at login and in the forecast window.
 
 ## How the forecasts work (v0.9)
 Each item's forecast blends several inputs. Every input has a weight that is tuned
@@ -419,48 +396,6 @@ You can also set:
   cap applies)
 - the minimum profit (default 1g)
 
-## Farms
-`/go farms` ranks the farming spots for your class and gathering skills by gold per hour.
-`/go best` prints the top 3 in chat. There are 32 spots in total:
-- **Herbalism, Mining, Skinning and Fishing** loops (Felwood, Eastern Plaguelands,
-  Winterspring, Un'Goro, Burning Steppes, Silithus, Tanaris and others)
-- **Spots for any class:** Felcloth satyrs, fire and earth elementals
-- **Class farms:**
-
-| Class | Farms |
-|---|---|
-| Mage | Dire Maul lasher pulls, Winterfall furbolgs, Zul'Farrak with a tank |
-| Rogue | BRD pickpocket route, Stratholme chests |
-| Warrior | Maraudon solo, Dire Maul East |
-| Paladin | Stratholme undead, Eastern Plaguelands Scourge camps, Dire Maul East |
-| Hunter | Devilsaur kiting |
-| Warlock | Jadefire satyrs |
-| Druid | Prowl herbing, Dire Maul East |
-| Priest | Furbolgs, Scourge camps |
-| Shaman | Fire elementals |
-
-**How the numbers update themselves:**
-1. **Auction prices.** "Price-check drops" (or `/go scan`) checks every item your farms
-   drop. Each farm's value is recalculated from those prices, after the 5% auction cut.
-   Until an item is scanned, a rough December estimate is used (shown as "estimate").
-2. **Your own sessions.** Pick a farm, press **Start session**, farm, then press
-   **Stop session**. It counts looted coin and items (selling to vendors, the mailbox and
-   the auction house don't count) and your deaths. After about an hour your measured
-   numbers carry half the weight, and after five hours most of it. New items you loot
-   there are added to the farm.
-3. **PvP risk.** Each death costs about 4 minutes of farming. Contested zones start with
-   an expected death rate that your own sessions then replace. Type `/go ganked` after a
-   gank; it won't double-count a death the addon already saw.
-4. **Forecasts.** Each farm also shows "next week" gold per hour, using the hotfix
-   price forecasts.
-
-When you enter a zone with a farm for you, it suggests it in chat (`/go hints off` turns this off).
-
-The starting yields are estimates based on Classic data plus what's been reported on
-Forever. Mobs hit harder since December 1, solo mage kiting was nerfed, and the hotfixed
-SM chest and Blackmaw Hold farms are left out. Treat the list as a starting point until
-your own sessions fill it in.
-
 ## Commands
 `/go`, `/go check`, `/go history`, `/go plan`, `/go operations`, `/go snipe`, `/go set ...`, `/go ledger`, `/go accuracy`, `/go weights reset`, `/go farms`, `/go best`, `/go farm start <key>`, `/go farm stop`, `/go ganked`, `/go hints on|off`, `/go paste`, `/go scan`, `/go full`, `/go add <item>`, `/go remove <item>`,
 `/go list`, `/go explain <item>`, `/go news`, `/go region us|eu`, `/go bartering on|off`,
@@ -476,18 +411,26 @@ buys or cancels, scans on its own, or works around Blizzard's search limits.
 - Tested against a simulated WoW API, not the live client. If something errors in game,
   turn on `/console scriptErrors 1` and send me the message.
 
-## Price chart (v0.14, interactive in v0.15)
+## Price chart (v0.14, redesigned in v0.18)
 
 Click an item on the Forecast tab and its chart opens in its own window (right-click the
-item and choose "Price chart" to open it again; Escape closes it). It shows the price, a dashed line
-to where the forecast expects it to go (with the likely range), and markers for hotfixes
-(gold), blue posts (blue) and calendar events (purple). Hover a marker for what it was;
-click it to copy the link to the post.
+item and choose "Price chart" to open it again; Escape closes it; drag the bottom-right
+corner to resize it).
 
-- **Mouse wheel:** zoom in and out around the cursor (as far back as the item's history goes)
-- **Drag:** move earlier or later
-- **Hover:** date and price under the cursor
-- **Right-click:** back to the normal view
+- **Cards:** price now and today's change, 30-day average, 30-day high and low, the
+  forecast with its likely range, and how confident it is.
+- **The chart:** price with a soft fill, the highest point, a "now" marker, the forecast as
+  a dashed line inside a fan for the likely range, flags for hotfixes, blue posts and
+  calendar events (hover for what it was, click to copy the link), your crafting cost as
+  a dotted floor, and how many were listed (recorded from your scans from v0.18 on).
+- **Switches:** 7d / 30d / 90d / All, and Events, Forecast, Volume, Crafting floor on or off.
+- **Compare:** draws another item on top, scaled to start at the same price.
+- **Watch** adds it to your Watched list. **Price alert** sets an alert (needs the Price
+  alerts module; the button offers to turn it on).
+- **Side panel:** what's moving it, what's coming up on the calendar for it, and your own
+  trades of it.
+- **Mouse:** wheel zooms around the cursor, drag moves, hover shows date, price, listed
+  and the difference from now, right-click resets.
 
 ## Collecting prices while your PC is off (v0.17)
 
@@ -635,3 +578,14 @@ with Forever's current amounts.
 `tests/run_tests.sh` builds a tiny Lua 5.4 host, runs the whole addon against a
 simulated WoW API (`tests/addon_test.lua`), and tests the companion's forecasting model
 and export (`tests/companion/model_test.py`). It needs gcc, liblua5.4 and Python 3.
+
+**Looking at the windows without the game:** `tests/render` runs the addon against fake
+frames that really lay out (anchors, sizes, layers) and draws every window to a PNG:
+
+```
+cd tests && ./run_tests.sh            # builds tests/lua-host
+cd render && mkdir -p out && OUT=out GOLDORACLE_DIR=../.. ../lua-host scenes.lua && python3 render.py out/*.json
+```
+
+Set `THEME=horde` (or arcane, frost) to switch the theme live before drawing. It needs
+Pillow. The pictures are close to the game but not exact (fonts and textures differ).

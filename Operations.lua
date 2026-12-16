@@ -111,6 +111,7 @@ local refCache = {}
 
 function ns.OperationsBeginScan(label)
   ns.scanLabel = label
+  ns.scanStarted = GetTime and GetTime() or 0
 end
 
 local function addDeal(d)
@@ -284,6 +285,10 @@ end
 
 function ns.OperationsEndScan()
   local o = ns.OpsOpts()
+  local nItems = 0
+  for _ in pairs(buf) do nItems = nItems + 1 end
+  ns.lastPass = { t = ns.Now(), label = ns.scanLabel, items = nItems,
+    secs = (GetTime and ns.scanStarted) and (GetTime() - ns.scanStarted) or nil }
   for id, rows in pairs(buf) do
     local got = (#rows > 0) and evaluate(id, rows) or false
     if ns.scanLabel == "Snipe pass" then smartNote(id, got) end

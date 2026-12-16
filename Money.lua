@@ -5,6 +5,7 @@
 -- auction house, trading, flying, training, looting, handing in a quest.
 -- Also keeps a net worth history (gold + what bags and banks are worth) for the chart.
 local _, ns = ...
+local floor = math.floor
 
 local MAX_TX = 6000
 local WORTH_GAP = 1800          -- at most one net worth point per 30 minutes
@@ -227,8 +228,10 @@ function ns.RecordWorth(force)
   if ns.SnapshotChar then ns.SnapshotChar("gold") end
   local a = ns.Assets and ns.Assets() or { gold = GetMoney and GetMoney() or 0, items = 0 }
   local total = (a.gold or 0) + (a.items or 0)
-  if lastP and t - lastP[1] < WORTH_GAP then lastP[2], lastP[3] = total, a.gold
-  else w[#w + 1] = { t, total, a.gold } end
+  local per = {}
+  for name, c in pairs(a.byChar or {}) do per[name] = floor(c.gold + c.items) end
+  if lastP and t - lastP[1] < WORTH_GAP then lastP[2], lastP[3], lastP[4] = total, a.gold, per
+  else w[#w + 1] = { t, total, a.gold, per } end
   if ns.CompactPrices then ns.CompactPrices(w, t) end   -- same thinning as prices: daily after 2 weeks
 end
 

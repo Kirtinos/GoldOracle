@@ -7,6 +7,11 @@ FIXTURES = ADDON_DIR .. "tests/fixtures/"
 NOW = 1765900000  -- mid Dec 2025-ish epoch; only differences matter
 local function mock() local t = {}; return setmetatable(t, {__index=function(_, k)
   if k=="GetStringHeight" then return function() return 100 end end
+  if k=="GetStringWidth" then return function() return 50 end end
+  if k=="GetWidth" then return function() return 100 end end
+  if k=="GetHeight" then return function() return 40 end end
+  if k=="IsShown" or k=="IsEnabled" then return function() return true end end
+  if k=="GetFrameLevel" or k=="GetEffectiveScale" or k=="GetScale" then return function() return 1 end end
   -- like the game: positions are nothing at all until a frame has been laid out
   if k=="GetLeft" or k=="GetRight" or k=="GetTop" or k=="GetBottom" then return function() end end
   return function() return mock() end end}) end
@@ -480,6 +485,36 @@ do
   assert(#lines > 2, "Shift should show the full forecast")
   IsShiftKeyDown = oldShift
   print("tooltip check: ok (" .. plain .. ")")
+end
+-- net worth per character: recorded per character, picker shows one character
+do
+  ns.db.chars["Zug"] = ns.db.chars["Zug"] or { gold = 0, bags = {}, bank = {} }
+  ns.db.chars["Zug"].gold = 5000000
+  ns.db.chars["Alt"] = { gold = 2000000, bags = {}, bank = {}, class = "MAGE" }
+  ns.RecordWorth(true)
+  local last = ns.db.money.worth[#ns.db.money.worth]
+  assert(last[4] and last[4]["Alt"] and last[4]["Alt"] >= 2000000, "per-character worth recorded")
+  local pts = ns.WorthPoints("Alt")
+  assert(#pts >= 1 and pts[#pts][2] >= 2000000, "one character's points")
+  ns.db.opts.worthChar = "Alt"
+  ns.ToggleLedger(); ns.RefreshLedgerUI()
+  ns.db.opts.worthChar = nil
+  ns.ToggleLedger()
+  print("net worth per character check: ok")
+end
+-- themes switch live with the windows open; inline pictures and their fallback
+do
+  ns.ToggleMain(); ns.ToggleOperations(); ns.ToggleLedger()
+  for _, k in ipairs({ "horde", "arcane", "frost", "gold" }) do
+    ns.SetTheme(k)
+    assert(ns.Skin.key == k and ns.db.opts.theme == k, "theme " .. k)
+  end
+  assert(ns.Glyph("dot", "accent"):find("|T", 1, true), "inline picture")
+  local media = ns.MEDIA; ns.MEDIA = nil
+  assert(ns.Glyph("down") == "v", "plain fallback without the images")
+  ns.MEDIA = media
+  for _, p in pairs(ns.panes) do p:Hide() end
+  print("live theme check: ok")
 end
 -- addons-list click opens the window; errors are printed instead of thrown
 do

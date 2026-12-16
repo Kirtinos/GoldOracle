@@ -9,49 +9,28 @@ local function sigTag(s) return "[" .. (SIGNALS()[s or "HOLD"]) .. "]" end
 
 -- Small standalone dialog (the paste box). The main panes use ns.Window.
 local function makeWindow(name, title, w, h)
-  local f = CreateFrame("Frame", name, UIParent, "BackdropTemplate")
-  f:SetSize(w, h)
-  f:SetPoint("CENTER")
-  ns.Backdrop(f, ns.Skin.bg, ns.Skin.accent)
-  f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
-  f:SetScript("OnDragStart", f.StartMoving)
-  f:SetScript("OnDragStop", f.StopMovingOrSizing)
-  f:SetFrameStrata("FULLSCREEN_DIALOG")
-  f.title = ns.Text(f, "GoldOracleFont_Title")
-  f.title:SetPoint("TOPLEFT", 14, -12)
-  f.title:SetText(title)
-  local close = ns.Button(f, "X", 26, 24)
-  close:SetPoint("TOPRIGHT", -8, -8)
-  close:SetScript("OnClick", function() f:Hide() end)
-  tinsert(UISpecialFrames, name)   -- Escape closes it
+  local f = ns.DialogFrame(name, w, h, title)
   f:Hide()
   return f
 end
 ns.Dialog = makeWindow
 
 local function button(parent, text, w, onClick, kind, tipTitle, tipText)
-  local b = ns.Button(parent, text, w, 26, kind, tipTitle, tipText)
+  local b = ns.Button(parent, text, w, 30, kind, tipTitle, tipText)
   b:SetScript("OnClick", onClick)
   return b
 end
 
 -- Main forecast pane -----------------------------------------------------------
-local main, list, detail, search
+local main, list, search
 local tiles = {}
 local filter, sortKey, sortDesc = "all", "change", true
 local FILTERS = { { "all", "All" }, { "BUY", "Buy" }, { "SELL", "Sell" }, { "rising", "Rising" }, { "falling", "Falling" },
   { "watched", "Watched" }, { "posts", "New posts", "Items touched by a hotfix or blue post in the last 7 days, newest first." } }
 
+local SIG_ROLE = { BUY = "good", SELL = "bad", HOLD = "muted" }
 local detailLinks = {}
-local function showDetail(p)
-  detailLinks = {}
-  if p and ns.UpdateChart then ns.UpdateChart(p) end      -- an open chart follows horizon switches
-  if not p then
-    detail:SetText(ns.C.muted .. "Click an item for the full reasoning and its price chart. Right-click for options, shift-click to link it.|r")
-    return
-  end
-  detail:SetText(ns.FormatForecast(p, true, detailLinks))
-end
+local D = {}          -- the details panel's parts
 
 -- Links behind a forecast: hotfix and news posts that moved it, newest reasons first.
 local function sourceLinks(p)
@@ -65,29 +44,86 @@ local function sourceLinks(p)
   return out
 end
 
+local linkTag   -- defined below (used by the details)
+
+-- The details under the list: icon, name, verdict, then one row per reason with its effect.
+local function showDetail(p)
+  detailLinks = {}
+  if p and ns.UpdateChart then ns.UpdateChart(p) end      -- an open chart follows horizon switches
+  for _, r in ipairs(D.rows) do r:Hide() end
+  if not p then
+    D.icon:Hide(); D.badge:Hide(); D.name:SetText(""); D.line:SetText("")
+    D.empty:SetText(ns.C.muted .. "Click an item for the full reasoning and its price chart. Right-click for options, shift-click to link it.|r")
+    D.mini:SetForecast(nil)
+    return
+  end
+  local C = ns.C
+  D.empty:SetText("")
+  D.icon:SetIcon(ns.ItemIcon(p.id)); D.icon:SetQuality(ns.ItemQuality(p.id)); D.icon:Show()
+  D.name:SetText(C.text .. p.name .. "|r")
+  local role = SIG_ROLE[p.signal or "HOLD"]
+  local rc = ns.Color(role)
+  D.badge.text:SetText(p.signal or "HOLD"); D.badge.text:SetTextColor(rc[1], rc[2], rc[3])
+  D.badge.box.opts.fill = { rc[1], rc[2], rc[3], 0.15 }; D.badge.box.opts.border = { rc[1], rc[2], rc[3], 0.6 }
+  D.badge.box:Paint(); D.badge:SetWidth((D.badge.text:GetStringWidth() or 30) + 18); D.badge:Show()
+  local col = (p.pct or 0) >= 0.04 and C.good or ((p.pct or 0) <= -0.04 and C.bad or C.text)
+  if p.cur then
+    D.line:SetText(string.format("%s %s»|r %s%s  %+.0f%% in %d days|r %s· likely %s – %s · confidence %d%%|r",
+      ns.Money(p.cur), C.muted, col, ns.Money(p.target), p.pct * 100, p.horizon or 7, C.muted,
+      p.low and ns.Money(p.low) or "?", p.high and ns.Money(p.high) or "?", math.floor(p.confidence * 100 + 0.5)))
+  else
+    D.line:SetText(C.muted .. "No price yet: open the auction house and press Price check.|r")
+  end
+  -- rows: reasons first, then the signal's reason, the market and history lines
+  local rows = {}
+  for i = 1, math.min(4, #p.reasons) do
+    local r = p.reasons[i]
+    rows[#rows + 1] = { string.format("%+.1f%%", r.v * 100), r.v >= 0 and "good" or "bad",
+      r.text .. linkTag(detailLinks, r.url, r.text) }
+  end
+  if p.signal ~= "HOLD" and p.signalWhy then rows[#rows + 1] = { p.signal, role, p.signalWhy } end
+  local sell = ns.SellLine and ns.SellLine(p.id)
+  local st, sold, out = ns.MySellThrough(p.name)
+  if sell or st then
+    rows[#rows + 1] = { "market", "accent2", (sell or "") .. (st and string.format("%sYou: %d of %d sold (%.0f%%)", sell and " · " or "", sold, out, st * 100) or "") }
+  end
+  for _, h in ipairs(ns.HistoryFor and ns.HistoryFor(p.name) or {}) do
+    if #rows >= 7 then break end
+    rows[#rows + 1] = { h.date, "muted", h.line .. linkTag(detailLinks, h.url, h.date .. " " .. h.title) }
+  end
+  local avail = math.max(1, math.floor(((D.panel:GetHeight() or 130) - 64) / 24))
+  for i = 1, math.min(avail, #rows) do
+    local r = D.rows[i]
+    r:Set(rows[i][1], rows[i][2], rows[i][3])
+    r:Show()
+  end
+  D.mini:SetForecast(p)
+end
+
 local function itemMenu(p)
   local id = p.id
   local watched = ns.db.watch[id]
   local entries = {
     { text = "Price chart", func = function() ns.ShowChart(p) end },
     { text = "Explain in chat", func = function() SlashCmdList.GOLDORACLE("explain " .. id) end },
-    { text = "Search it on the auction house", disabled = not ns.ahOpen, func = function()
-      local sorts = { { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }
-      pcall(C_AuctionHouse.SendSearchQuery, C_AuctionHouse.MakeItemKey(id), sorts, true)
-    end },
     { text = watched and "Stop watching" or "Watch this item", func = function()
       ns.db.watch[id] = (not watched) or nil; ns.RefreshUI()
     end },
   }
+  if ns.ModuleOn("alerts") and p.cur then
+    entries[#entries + 1] = { text = "Alert if it drops 10%", func = function() ns.AddAlert(id, "<", math.floor(p.cur * 0.9)) end }
+    entries[#entries + 1] = { text = "Alert if it rises 10%", func = function() ns.AddAlert(id, ">", math.floor(p.cur * 1.1)) end }
+  end
+  entries[#entries + 1] = { sep = true }
+  entries[#entries + 1] = { text = "Find on AH", disabled = not ns.ahOpen, func = function()
+    local sorts = { { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }
+    pcall(C_AuctionHouse.SendSearchQuery, C_AuctionHouse.MakeItemKey(id), sorts, true)
+  end }
   for i, l in ipairs(sourceLinks(p)) do
     if i > 4 then break end
     local label = l.label:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
     if #label > 46 then label = label:sub(1, 44) .. "..." end
     entries[#entries + 1] = { text = "Source: " .. label, func = function() ns.ShowLink(l.url, l.label) end }
-  end
-  if ns.ModuleOn("alerts") and p.cur then
-    entries[#entries + 1] = { text = "Alert me if it drops 10%", func = function() ns.AddAlert(id, "<", math.floor(p.cur * 0.9)) end }
-    entries[#entries + 1] = { text = "Alert me if it rises 10%", func = function() ns.AddAlert(id, ">", math.floor(p.cur * 1.1)) end }
   end
   return entries, p.name
 end
@@ -103,52 +139,88 @@ local SORTERS = {
   end,
 }
 
+-- one reason row in the details: a coloured badge and a line of text (links clickable)
+local function reasonRow(parent)
+  local r = CreateFrame("Frame", nil, parent)
+  r:SetHeight(22)
+  r.badge = CreateFrame("Frame", nil, r); r.badge:SetSize(62, 19); r.badge:SetPoint("LEFT", 0, 0)
+  r.badge.box = ns.Box(r.badge, { radius = 10, fill = "sel", border = "selBorder" })
+  r.badge.text = ns.Text(r.badge, "GoldOracleFont_Small"); r.badge.text:SetPoint("CENTER")
+  r.text = ns.Text(r, "GoldOracleFont_Body"); r.text:SetPoint("LEFT", 70, 0); r.text:SetPoint("RIGHT", 0, 0)
+  r.text:SetJustifyH("LEFT"); r.text:SetWordWrap(false)
+  if r.SetHyperlinksEnabled then pcall(r.SetHyperlinksEnabled, r, true) end
+  pcall(r.SetScript, r, "OnHyperlinkClick", function(_, link)
+    local n = tonumber(type(link) == "string" and link:match("^goldoracle:link:(%d+)$"))
+    local l = n and detailLinks[n]
+    if l then ns.ShowLink(l.url, l.label) end
+  end)
+  pcall(r.SetScript, r, "OnHyperlinkEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_CURSOR"); GameTooltip:SetText("Click to copy the link to the post")
+    GameTooltip:Show()
+  end)
+  pcall(r.SetScript, r, "OnHyperlinkLeave", function() GameTooltip:Hide() end)
+  function r:Set(badge, role, text)
+    local c = ns.Color(role)
+    self.badge.text:SetText(badge); self.badge.text:SetTextColor(c[1], c[2], c[3])
+    self.badge.box.opts.fill = { c[1], c[2], c[3], 0.15 }; self.badge.box.opts.border = { c[1], c[2], c[3], 0.55 }
+    self.badge.box:Paint()
+    self.badge:SetWidth(math.max(56, (self.badge.text:GetStringWidth() or 40) + 16))
+    self.text:ClearAllPoints(); self.text:SetPoint("LEFT", self.badge:GetWidth() + 8, 0); self.text:SetPoint("RIGHT", 0, 0)
+    self.text:SetText(text)
+  end
+  r:Hide()
+  return r
+end
+
 local function buildMain()
-  main = ns.Window("GoldOracleFrame", "forecast", "7-day price forecast")
+  main = ns.Window("GoldOracleFrame", "forecast", "price forecast")
   local top = main.top
   local gap = 8
   local w = (ns.WIN_W - 24 - gap * 3) / 4
-  tiles.goal   = ns.Tile(main, 12, top, w, "GOAL", "accent")
-  tiles.deals  = ns.Tile(main, 12 + (w + gap), top, w, "DEALS NOW", "good")
-  tiles.acc    = ns.Tile(main, 12 + (w + gap) * 2, top, w, "FORECAST TRACK RECORD", "accent2")
-  tiles.market = ns.Tile(main, 12 + (w + gap) * 3, top, w, "MARKET DATA", "warn")
-  ns.SetTip(tiles.goal, "Goal", "Click to open the gold planner.")
-  ns.SetTip(tiles.deals, "Deals", "Click to open Operations. Run a snipe pass at the auction house to find deals.")
-  ns.SetTip(tiles.acc, "Track record", "How often past forecasts got the direction right. Click for details in chat.")
-  ns.SetTip(tiles.market, "Market data", "Age of the Blizzard auction data from the companion. Click for what is saved.")
-  tiles.goal:SetScript("OnClick", function() ns.ShowPane("plan") end)
-  tiles.deals:SetScript("OnClick", function() ns.ShowPane("operations") end)
+  local th = 74
+  tiles.buy    = ns.Tile(main, 12, top, w, "Buy signals", "good", th)
+  tiles.sell   = ns.Tile(main, 12 + (w + gap), top, w, "Sell signals", "bad", th)
+  tiles.acc    = ns.Tile(main, 12 + (w + gap) * 2, top, w, "Track record", "accent2", th)
+  tiles.market = ns.Tile(main, 12 + (w + gap) * 3, top, w, "Market data", "accent", th)
+  ns.SetTip(tiles.buy, "Buy signals", "Items worth buying now. Click to show only those.")
+  ns.SetTip(tiles.sell, "Sell signals", "Items worth selling now. Click to show only those.")
+  ns.SetTip(tiles.acc, "Track record", "How often past forecasts landed within 4 points of what happened. Click for details in chat.")
+  ns.SetTip(tiles.market, "Market data", "Age of the auction data from the companion. Click for what is saved.")
+  tiles.buy:SetScript("OnClick", function() filter = "BUY"; ns.RefreshUI() end)
+  tiles.sell:SetScript("OnClick", function() filter = "SELL"; ns.RefreshUI() end)
   tiles.acc:SetScript("OnClick", function() for _, l in ipairs(ns.AccuracyLines()) do ns.Print(l) end end)
   tiles.market:SetScript("OnClick", function() SlashCmdList.GOLDORACLE("data") end)
 
   -- filter chips + search
-  local y = top - tiles.goal.h - 10
+  local y = top - th - 10
   main.filters = {}
-  local x = 12
+  local prev
   for _, f in ipairs(FILTERS) do
-    local b = ns.Button(main, f[2], f[1] == "posts" and 110 or 74, 26, "tab", f[3] and f[2], f[3])
-    b:SetPoint("TOPLEFT", x, y)
+    local b = ns.Button(main, f[2], 70, 28, "chip", f[3] and f[2], f[3])
+    b:FitWidth(28)
+    if prev then b:SetPoint("LEFT", prev, "RIGHT", 6, 0) else b:SetPoint("TOPLEFT", 12, y) end
     b:SetScript("OnClick", function() filter = f[1]; ns.RefreshUI() end)
     main.filters[f[1]] = b
-    x = x + (f[1] == "posts" and 114 or 78)
+    prev = b
   end
-  search = ns.EditBox(main, 200, 26)
+  search = ns.EditBox(main, 200, 28)
   search:SetPoint("TOPRIGHT", -12, y)
   search:SetScript("OnTextChanged", function() ns.RefreshUI() end)
-  local ph = ns.Text(search, "GoldOracleFont_Muted"); ph:SetPoint("LEFT", 8, 0); ph:SetText("Search items...")
+  local ph = ns.Text(search, "GoldOracleFont_Muted"); ph:SetPoint("LEFT", 10, 0); ph:SetText("Search items…")
   search:HookScript("OnEditFocusGained", function() ph:Hide() end)
   search:HookScript("OnEditFocusLost", function(self) ph:SetShown(self:GetText() == "") end)
 
-  list = ns.RowList(main, 12, y - 34, ns.WIN_W - 24, {
-    rows = ns.db.opts.forecastRows or 9, icon = true,
+  local listY = y - 38
+  list = ns.RowList(main, 12, listY, ns.WIN_W - 24, {
+    rows = ns.db.opts.forecastRows or 8, icon = true,
     cols = {
-      { key = "name", label = "Item", w = 220, sort = true },
-      { key = "sig", label = "Signal", w = 60, sort = true },
-      { key = "now", label = "Now", w = 95, justify = "RIGHT", sort = true },
-      { key = "target", label = "Forecast", w = 95, justify = "RIGHT" },
-      { key = "range", label = "Likely range", w = 160, justify = "RIGHT" },   -- "Latest post" in New posts
-      { key = "change", label = "Change", w = 70, justify = "RIGHT", sort = true },
-      { key = "conf", label = "Conf.", w = 50, justify = "RIGHT", sort = true },
+      { key = "name", label = "Item", w = 196, sort = true },
+      { key = "sig", label = "Signal", w = 66, sort = true },
+      { key = "now", label = "Now", w = 82, justify = "RIGHT", sort = true },
+      { key = "target", label = "Forecast", w = 82, justify = "RIGHT" },
+      { key = "change", label = "Change", w = 118, sort = true, padL = 14, textW = 44 },
+      { key = "range", label = "Likely range", w = 136, justify = "RIGHT" },   -- "Latest post" in New posts
+      { key = "conf", label = "Confidence", w = 90, sort = true, padL = 14 },
     },
     onSort = function(key)
       if sortKey == key then sortDesc = not sortDesc else sortKey, sortDesc = key, key ~= "name" end
@@ -163,25 +235,26 @@ local function buildMain()
 
   -- Drag handle between the list and the details: drag up for bigger details, down for a
   -- longer list. Remembered between sessions.
-  local listTop = -(y - 34)                       -- list's distance from the window top
+  local listTop = -listY                          -- list's distance from the window top
+  local BOTTOM = 76                               -- buttons and footer under the details
   local function maxRows()
-    local avail = ns.WIN_H - listTop - 46 - 14 - 90   -- keep at least ~90px of details
+    local avail = ns.WIN_H - listTop - BOTTOM - 14 - 96   -- keep at least ~96px of details
     return math.max(3, math.floor((avail - ns.RowH()) / ns.RowH()))
   end
   local grip = CreateFrame("Button", nil, main)
   grip:SetPoint("TOPLEFT", list.frame, "BOTTOMLEFT", 0, -1)
   grip:SetPoint("TOPRIGHT", list.frame, "BOTTOMRIGHT", 0, -1)
   grip:SetHeight(12)
-  local gl = grip:CreateTexture(nil, "ARTWORK")
-  gl:SetPoint("CENTER"); gl:SetSize(60, 3); gl:SetColorTexture(1, 1, 1, 0.18)
+  local glF = CreateFrame("Frame", nil, grip); glF:SetSize(46, 4); glF:SetPoint("CENTER")
+  local gl = ns.Box(glF, { radius = 2, fill = { 1, 1, 1, 0.2 } })
   grip:SetScript("OnEnter", function(self)
-    gl:SetColorTexture(ns.Skin.accent[1], ns.Skin.accent[2], ns.Skin.accent[3], 0.9)
+    gl:SetFill("accent")
     GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
     GameTooltip:SetText("Drag to resize the details")
     GameTooltip:Show()
   end)
   grip:SetScript("OnLeave", function()
-    if not grip.drag then gl:SetColorTexture(1, 1, 1, 0.18) end
+    if not grip.drag then gl:SetFill({ 1, 1, 1, 0.2 }) end
     GameTooltip:Hide()
   end)
   grip:SetScript("OnMouseDown", function(self, btn)
@@ -196,69 +269,81 @@ local function buildMain()
   end)
   grip:SetScript("OnMouseUp", function(self)
     self:SetScript("OnUpdate", nil); self.drag = nil
-    gl:SetColorTexture(1, 1, 1, 0.18)
+    gl:SetFill({ 1, 1, 1, 0.2 })
   end)
   function ns.SetForecastRows(n)
     n = math.max(3, math.min(maxRows(), math.floor(n)))
     if n == list:Rows() then return end
     list:SetRows(n)
     ns.db.opts.forecastRows = n
+    if list.selected then showDetail(list:GetSelected() and list:GetSelected().data) end
   end
   if list:Rows() > maxRows() then ns.SetForecastRows(maxRows()) end   -- e.g. after a bigger text size
 
+  -- details: icon, name and verdict on the left, a small chart on the right
   local panel = ns.Panel(main)
   panel:SetPoint("TOPLEFT", list.frame, "BOTTOMLEFT", 0, -14)
-  panel:SetPoint("BOTTOMRIGHT", -12, 46)
-  detail = ns.Text(panel)
-  detail:SetPoint("TOPLEFT", 10, -8); detail:SetPoint("BOTTOMRIGHT", -10, 8)
-  detail:SetJustifyH("LEFT"); detail:SetJustifyV("TOP"); detail:SetSpacing(3)
-  -- [source] links in the reasons are clickable
-  if panel.SetHyperlinksEnabled then pcall(panel.SetHyperlinksEnabled, panel, true) end
-  pcall(panel.SetScript, panel, "OnHyperlinkClick", function(_, link)
-    local n = tonumber(type(link) == "string" and link:match("^goldoracle:link:(%d+)$"))
-    local l = n and detailLinks[n]
-    if l then ns.ShowLink(l.url, l.label) end
-  end)
-  pcall(panel.SetScript, panel, "OnHyperlinkEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_CURSOR"); GameTooltip:SetText("Click to copy the link to the Blizzard post")
-    GameTooltip:Show()
-  end)
-  pcall(panel.SetScript, panel, "OnHyperlinkLeave", function() GameTooltip:Hide() end)
+  panel:SetPoint("BOTTOMRIGHT", -12, BOTTOM)
+  D.panel = panel
+  D.icon = ns.Icon(panel, 38); D.icon:SetPoint("TOPLEFT", 12, -12)
+  D.name = ns.Text(panel, "GoldOracleFont_Title"); D.name:SetPoint("TOPLEFT", 60, -10)
+  D.badge = CreateFrame("Frame", nil, panel); D.badge:SetSize(50, 19)
+  D.badge.box = ns.Box(D.badge, { radius = 10, fill = "sel", border = "selBorder" })
+  D.badge.text = ns.Text(D.badge, "GoldOracleFont_Small"); D.badge.text:SetPoint("CENTER")
+  D.badge:SetPoint("LEFT", D.name, "RIGHT", 10, 0)
+  D.line = ns.Text(panel, "GoldOracleFont_Body"); D.line:SetPoint("TOPLEFT", 60, -34); D.line:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -290, -34)
+  D.line:SetJustifyH("LEFT"); D.line:SetWordWrap(false)
+  D.empty = ns.Text(panel, "GoldOracleFont_Body"); D.empty:SetPoint("TOPLEFT", 14, -14); D.empty:SetPoint("TOPRIGHT", -290, -14)
+  D.empty:SetJustifyH("LEFT")
+  D.rows = {}
+  for i = 1, 7 do
+    local r = reasonRow(panel)
+    r:SetPoint("TOPLEFT", 14, -62 - (i - 1) * 24); r:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -290, -62 - (i - 1) * 24)
+    D.rows[i] = r
+  end
+  -- small chart (click: open the chart window)
+  local mini = CreateFrame("Button", nil, panel)
+  mini:SetPoint("TOPRIGHT", -12, -12); mini:SetPoint("BOTTOMRIGHT", -12, 12); mini:SetWidth(262)
+  mini.box = ns.Box(mini, { radius = 10, fill = "list", border = "cardBorder" })
+  D.mini = ns.Chart(mini, { compact = true })
+  D.mini:SetAllPoints()
+  local hint = ns.Text(mini, "GoldOracleFont_Small"); hint:SetPoint("BOTTOMLEFT", 8, 5); hint:SetText("click: open chart")
+  mini:SetScript("OnClick", function() local it = list:GetSelected(); if it then ns.ShowChart(it.data) end end)
+  mini:SetScript("OnEnter", function(self) self.box:SetBorder("selBorder") end)
+  mini:SetScript("OnLeave", function(self) self.box:SetBorder("cardBorder") end)
 
-  local b1 = button(main, "Price check", 104, function() ns.ScanWatchlist() end, nil,
-    "Price check", "Searches your watchlist and farm drops on the auction house.")
-  b1:SetPoint("BOTTOMLEFT", 12, 12)
-  local b2 = button(main, "Full scan", 90, function() ns.FullScan() end, nil,
+  -- buttons
+  local b1 = button(main, "Price check", 112, function() ns.ScanWatchlist() end, "primary",
+    "Price check", "Searches your watchlist and tracked items on the auction house.")
+  b1:SetPoint("BOTTOMLEFT", 12, ns.FOOT_H + 10)
+  local b2 = button(main, "Full scan", 96, function() ns.FullScan() end, nil,
     "Full scan", "Reads every listing at once. Allowed about once per 15 minutes.")
   b2:SetPoint("LEFT", b1, "RIGHT", 6, 0)
-  local b3 = button(main, "Snipe pass", 96, function() ns.SnipePass() end, "primary",
+  local b3 = button(main, "Snipe pass", 104, function() ns.SnipePass() end, nil,
     "Snipe pass", "Looks for underpriced listings. Results go to Operations.")
   b3:SetPoint("LEFT", b2, "RIGHT", 6, 0)
-  local b4 = button(main, "Paste notes", 104, function() ns.ShowPaste() end, nil,
+  local b4 = button(main, "Paste notes", 112, function() ns.ShowPaste() end, nil,
     "Paste notes", "Paste Blizzard hotfix notes to turn them into price signals.")
   b4:SetPoint("LEFT", b3, "RIGHT", 6, 0)
-  local b5 = button(main, "Events", 76, function() ns.ToggleEvents() end, nil, "Event calendar", "Raid resets, launches and your own events.")
+  local b5 = button(main, "Events", 84, function() ns.ToggleEvents() end, nil, "Event calendar", "Raid resets, holidays, launches and your own events.")
   b5:SetPoint("LEFT", b4, "RIGHT", 6, 0)
+  for _, b in ipairs({ b1, b2, b3, b4, b5 }) do b:FitWidth(30) end
   -- forecast horizon
-  main.hBtns = {}
-  local prev
-  for i = #ns.Horizons, 1, -1 do
-    local h = ns.Horizons[i]
-    local hb = ns.Button(main, h .. "d", 44, 26, nil, h .. "-day forecast", "Show forecasts for the next " .. h .. (h == 1 and " day." or " days."))
-    if prev then hb:SetPoint("RIGHT", prev, "LEFT", -4, 0) else hb:SetPoint("BOTTOMRIGHT", -12, 12) end
-    hb:SetScript("OnClick", function() ns.db.opts.horizon = h; ns.RefreshUI() end)
-    main.hBtns[h] = hb
-    prev = hb
-  end
+  local hItems = {}
+  for _, h in ipairs(ns.Horizons) do hItems[#hItems + 1] = { key = h, label = h .. "d", tip = "Forecasts for the next " .. h .. (h == 1 and " day." or " days.") } end
+  main.hSeg = ns.Seg(main, hItems, function(h) ns.db.opts.horizon = h; ns.RefreshUI() end, { h = 30, w = 42 })
+  main.hSeg:SetPoint("BOTTOMRIGHT", -12, ns.FOOT_H + 10)
+  ns.OnTheme(function() if main:IsShown() then local it = list:GetSelected(); showDetail(it and it.data) end end)
 end
 
 -- links: when given, reasons with a source get a clickable [source] link, and the
 -- link details are stored in this table by number.
-local function linkTag(links, url, label)
+linkTag = function(links, url, label)
   if not (links and url) then return "" end
-  for n, l in ipairs(links) do if l.url == url then return string.format(" |cff66bbff|Hgoldoracle:link:%d|h[source]|h|r", n) end end
+  local lc = ns.C.link or "|cff9fd4ff"
+  for n, l in ipairs(links) do if l.url == url then return string.format(" %s|Hgoldoracle:link:%d|h[source]|h|r", lc, n) end end
   links[#links + 1] = { url = url, label = label }
-  return string.format(" |cff66bbff|Hgoldoracle:link:%d|h[source]|h|r", #links)
+  return string.format(" %s|Hgoldoracle:link:%d|h[source]|h|r", lc, #links)
 end
 
 function ns.FormatForecast(p, withReasons, links)
@@ -300,29 +385,54 @@ function ns.RefreshUI()
   if not main or not main:IsShown() then return end
   local C = ns.C
   local H = ns.db.opts.horizon or 7
-  for h, b in pairs(main.hBtns) do if h == H then b:LockHighlight() else b:UnlockHighlight() end end
-  for k, b in pairs(main.filters) do if k == filter then b:LockHighlight() else b:UnlockHighlight() end end
-  main.subtitle:SetText(H .. "-day price forecast")
+  main.hSeg:Select(H)
+  local all = ns.ForecastAll()
   -- tiles
-  local goal = ns.db.goal and ns.GoalProgressLine and ns.GoalProgressLine()
-  tiles.goal.value:SetText(goal and goal:match("(%d+%%)") and (C.text .. goal:match("(%d+%%)") .. " done|r")
-    or (ns.db.goal and "weekly kit" or C.muted .. "none set|r"))
-  local best = ns.deals and ns.deals[1]
-  tiles.deals.value:SetText(best and string.format("%d, best %s+%s|r", #ns.deals, C.good, ns.Money(best.profit)) or C.muted .. "none yet|r")
+  local nb, ns_, best, worst = 0, 0, nil, nil
+  for _, p in ipairs(all) do
+    if p.signal == "BUY" then nb = nb + 1; if not best or p.pct > best.pct then best = p end end
+    if p.signal == "SELL" then ns_ = ns_ + 1; if not worst or p.pct < worst.pct then worst = p end end
+  end
+  tiles.buy.value:SetText(C.good .. nb .. "|r")
+  tiles.buy.sub:SetText(best and string.format("best: %s %+.0f%%", best.name, best.pct * 100) or C.muted .. "none right now|r")
+  tiles.sell.value:SetText(C.bad .. ns_ .. "|r")
+  tiles.sell.sub:SetText(worst and string.format("worst: %s %+.0f%%", worst.name, worst.pct * 100) or C.muted .. "none right now|r")
   local acc = ns.Cached("acc60", 30, ns.Accuracy, 60)
   local mdl = ns.market and ns.market.model
-  local accText = (mdl and mdl.tests and mdl.tests > 0) and string.format("model %+.0f%% vs no change", mdl.skill * 100) or nil
-  tiles.acc.value:SetText(acc.n > 0 and string.format("%.0f%% right (%d)", acc.hitRate * 100, acc.n) or accText
-    or string.format("%s%d waiting|r", C.muted, #ns.db.predLog))
+  if acc.n > 0 then
+    tiles.acc.value:SetText(string.format("%.0f%%%s right|r", acc.hitRate * 100, C.muted))
+    tiles.acc.sub:SetText(string.format("%.0f%% direction · %d graded", (acc.dirRate or 0) * 100, acc.n))
+  elseif mdl and mdl.tests and mdl.tests > 0 then
+    tiles.acc.value:SetText(string.format("%+.0f%%", mdl.skill * 100))
+    tiles.acc.sub:SetText("model vs no change · " .. mdl.tests .. " tests")
+  else
+    tiles.acc.value:SetText(C.muted .. "—|r")
+    tiles.acc.sub:SetText(#ns.db.predLog .. " forecasts waiting to be graded")
+  end
+  -- little trend of the last graded forecasts (share right, in groups)
+  local g = ns.db.grades or {}
+  if #g >= 12 then
+    local vals, groups = {}, 6
+    local per = math.floor(math.min(#g, 60) / groups)
+    local start = #g - per * groups + 1
+    for k = 0, groups - 1 do
+      local hit = 0
+      for i = start + k * per, start + (k + 1) * per - 1 do if g[i] and g[i].hit then hit = hit + 1 end end
+      vals[#vals + 1] = hit / math.max(1, per)
+    end
+    tiles.acc:SetSpark(vals, "accent2")
+  end
   if ns.market and ns.market.generated and ns.market.generated > 0 then
     local h = (ns.Now() - ns.market.generated) / 3600
-    tiles.market.value:SetText(string.format("%s%.0f h old|r", h > 3 and C.warn or C.good, h))
+    tiles.market.value:SetText(h < 1 and string.format("%d%s min ago|r", math.floor(h * 60), C.muted) or string.format("%.0f%s h ago|r", h, C.muted))
+    tiles.market:SetDot(h > 3 and "warn" or "good")
+    tiles.market.sub:SetText(string.format("%d items · %s", ns.CountKeys(ns.market.items or {}), date("updated %H:%M", ns.market.generated)))
   else
     tiles.market.value:SetText(C.muted .. "not set up|r")
+    tiles.market.sub:SetText("run the companion on your PC")
   end
   -- list
   local q = ((search and search:GetText()) or ""):lower()
-  local all = ns.ForecastAll()
   local sorter = SORTERS[sortKey] or SORTERS.change
   table.sort(all, function(a, b)
     if sortKey == "change" then
@@ -331,12 +441,27 @@ function ns.RefreshUI()
     if sortDesc then return sorter(a, b) else return sorter(b, a) end
   end)
   -- New posts: items touched by a post in the last 7 days, newest post first
-  local posts, nPosts = {}, 0
+  local posts, nPosts, nToday = {}, 0, 0
   for _, p in ipairs(all) do
     local ps = ns.PostSignals(p.id)
-    if ps[1] then posts[p.id] = ps; nPosts = nPosts + 1 end
+    if ps[1] then
+      posts[p.id] = ps; nPosts = nPosts + 1
+      if ps[1].t and ns.Now() - ps[1].t < 86400 then nToday = nToday + 1 end
+    end
   end
-  main.filters.posts:SetText(nPosts > 0 and ("New posts (" .. nPosts .. ")") or "New posts")
+  local counts = { all = #all, BUY = nb, SELL = ns_, posts = nPosts }
+  for k, b in pairs(main.filters) do
+    b:SetSelected(k == filter)
+    b:SetCount(counts[k])
+  end
+  -- re-flow the chips (counts change their width)
+  local prev
+  for _, f in ipairs(FILTERS) do
+    local b = main.filters[f[1]]
+    b:FitWidth(28)
+    if prev then b:ClearAllPoints(); b:SetPoint("LEFT", prev, "RIGHT", 6, 0) end
+    prev = b
+  end
   if filter == "posts" and sortKey == "change" then          -- unless you sorted by a column
     table.sort(all, function(a, b)
       local ta, tb = posts[a.id] and posts[a.id][1].t or 0, posts[b.id] and posts[b.id][1].t or 0
@@ -357,15 +482,16 @@ function ns.RefreshUI()
       items[#items + 1] = {
         key = p.id, itemID = p.id, data = p, title = p.name,
         cols = {
-          name = p.name, sig = SIGNALS()[p.signal or "HOLD"],
+          name = (ns.db.watch[p.id] and (ns.Glyph("dot", "accent", 8) .. " ") or "") .. p.name,
+          sig = { badge = p.signal or "HOLD", color = SIG_ROLE[p.signal or "HOLD"] },
           now = p.cur and ns.Money(p.cur) or C.muted .. "no price|r",
-          target = p.target and (col .. ns.Money(p.target) .. "|r") or "",
+          target = p.target and ns.Money(p.target) or "",
+          change = { text = string.format("%s%+.0f%%|r", col, p.pct * 100), div = math.max(-1, math.min(1, p.pct * 2.5)) },
           range = (filter == "posts" and posts[p.id])
-            and string.format("%s%s|r %s", (posts[p.id][1].kind == "announce") and "|cff66bbff" or "|cffffc74d",
+            and string.format("%s%s|r %s", (posts[p.id][1].kind == "announce") and C.accent2 or C.accent,
               date("%d %b", posts[p.id][1].t), C.muted .. (posts[p.id][1].reason or "") .. "|r")
-            or (p.low and (C.muted .. ns.Money(p.low) .. " - " .. ns.Money(p.high) .. "|r") or ""),
-          change = string.format("%s%+.0f%%|r", col, p.pct * 100),
-          conf = string.format("%s%d%%|r", C.muted, math.floor(p.confidence * 100 + 0.5)),
+            or (p.low and (C.muted .. ns.Money(p.low) .. " – " .. ns.Money(p.high) .. "|r") or ""),
+          conf = { bar = p.confidence or 0, color = "muted", color2 = "text" },
         },
       }
     end
@@ -377,6 +503,24 @@ function ns.RefreshUI()
   local sel = list:GetSelected()
   if not sel and items[1] then list.selected = items[1].key; list:Refresh(); sel = items[1] end
   showDetail(sel and sel.data)
+  -- footer: data age, news today, the next holiday or event
+  local parts = {}
+  if ns.market and ns.market.generated and ns.market.generated > 0 then
+    local h = (ns.Now() - ns.market.generated) / 3600
+    parts[#parts + 1] = { dot = h > 3 and "warn" or "good", text = h < 1 and string.format("Market data %d min ago", math.floor(h * 60)) or string.format("Market data %.0f h ago", h) }
+  else
+    parts[#parts + 1] = { dot = "warn", text = "No market data yet" }
+  end
+  parts[#parts + 1] = { dot = "link", text = nToday .. (nToday == 1 and " new post today" or " new posts today") }
+  local now = ns.Now()
+  for _, ev in ipairs(ns.db.events or {}) do
+    if ev.endT and ev.t <= now and ev.endT >= now then
+      parts[#parts + 1] = { dot = "accent", text = ev.name .. " until " .. date("%b %d", ev.endT) }; break
+    elseif ev.t >= now then
+      parts[#parts + 1] = { dot = "accent", text = string.format("%s in %d days", ev.name, math.floor((ev.t - now) / 86400 + 0.5)) }; break
+    end
+  end
+  main.footer:Set(parts, (ns.db.pastUntil and ns.db.pastUntil > 0) and "Data by Umbral Market" or "")
 end
 
 -- for tests and slash commands
@@ -391,36 +535,69 @@ end
 -- Paste window -------------------------------------------------------------------
 local paste
 local function buildPaste()
-  paste = makeWindow("GoldOraclePaste", "Paste hotfix or patch notes", 560, 420)
-  local t = ns.Text(paste, "GoldOracleFont_Label")
-  t:SetPoint("TOPLEFT", 14, -46); t:SetText("Title:")
-  local title = ns.EditBox(paste, 420, 26)
-  title:SetPoint("LEFT", t, "RIGHT", 10, 0)
+  paste = makeWindow("GoldOraclePaste", "Paste notes", 470, 540)
+  local intro = ns.Text(paste, "GoldOracleFont_Muted")
+  intro:SetPoint("TOPLEFT", 16, -58); intro:SetPoint("TOPRIGHT", -16, -58); intro:SetJustifyH("LEFT")
+  intro:SetText("Paste patch notes, a blue post or a Wowhead article. GoldOracle finds the items it mentions and adjusts their forecast.")
+  local tl = ns.Text(paste, "GoldOracleFont_Small"); tl:SetPoint("TOPLEFT", 16, -100); tl:SetText("TITLE")
+  local title = ns.EditBox(paste, 438, 28)
+  title:SetPoint("TOPLEFT", 16, -116)
   title:SetText("Pasted notes")
-  local sf = CreateFrame("ScrollFrame", nil, paste, "UIPanelScrollFrameTemplate")
-  sf:SetPoint("TOPLEFT", 14, -80); sf:SetPoint("BOTTOMRIGHT", -34, 48)
+  local holder = CreateFrame("Frame", nil, paste)
+  holder:SetPoint("TOPLEFT", 16, -154); holder:SetPoint("BOTTOMRIGHT", -16, 60)
+  holder.box = ns.Box(holder, { radius = 12, fill = "input", border = "btnBorder" })
+  local sf = CreateFrame("ScrollFrame", nil, holder, "UIPanelScrollFrameTemplate")
+  sf:SetPoint("TOPLEFT", 10, -10); sf:SetPoint("BOTTOMRIGHT", -28, 10)
   local eb = CreateFrame("EditBox", nil, sf)
-  eb:SetMultiLine(true); eb:SetFontObject("GoldOracleFont_Body"); eb:SetWidth(500); eb:SetAutoFocus(false)
+  eb:SetMultiLine(true); eb:SetFontObject("GoldOracleFont_Body"); eb:SetWidth(390); eb:SetAutoFocus(false)
   eb:SetMaxLetters(0)
   eb:SetScript("OnEscapePressed", eb.ClearFocus)
+  eb:HookScript("OnEditFocusGained", function() holder.box:SetBorder("accent") end)
+  eb:HookScript("OnEditFocusLost", function() holder.box:SetBorder("btnBorder") end)
   sf:SetScrollChild(eb)
   sf:SetScript("OnMouseDown", function() eb:SetFocus() end)
-  local go = button(paste, "Analyze", 110, function()
+  local found = ns.Text(paste, "GoldOracleFont_Muted")
+  found:SetPoint("BOTTOMLEFT", 18, 24)
+  local hintText = "Click the box, then Ctrl+V."
+  found:SetText(hintText)
+  local token = 0
+  eb:SetScript("OnTextChanged", function(self)
+    local t = self:GetText() or ""
+    if t == "" then found:SetText(hintText); return end
+    token = token + 1
+    local mine = token
+    C_Timer.After(0.4, function()          -- count once typing or pasting stops
+      if mine ~= token then return end
+      local n = ns.CountMentionedItems(self:GetText() or "")
+      found:SetText(string.format("Found %s%d item%s|r", ns.C.accent, n, n == 1 and "" or "s"))
+    end)
+  end)
+  local go = button(paste, "Read it", 96, function()
     local n = ns.IngestText(eb:GetText(), title:GetText(), ns.Now())
     ns.Print(string.format("Found %d price signals in the pasted notes.", n))
     eb:SetText(""); paste:Hide()
     if not main or not main:IsShown() then ns.ToggleMain() else ns.RefreshUI() end
   end, "primary")
-  go:SetPoint("BOTTOMRIGHT", -14, 12)
-  local hint = ns.Text(paste, "GoldOracleFont_Muted")
-  hint:SetPoint("BOTTOMLEFT", 14, 18)
-  hint:SetText("Copy the notes from the Blizzard forum, click the box, Ctrl+V.")
+  go:SetPoint("BOTTOMRIGHT", -16, 16)
+  local clear = button(paste, "Clear", 76, function() eb:SetText(""); eb:SetFocus() end)
+  clear:SetPoint("RIGHT", go, "LEFT", -6, 0)
   paste.eb = eb
 end
 
 function ns.ShowPaste()
   if not paste then buildPaste() end
   paste:Show(); paste.eb:SetFocus()
+end
+
+-- How many known items a text names (for the Paste window's counter).
+function ns.CountMentionedItems(text)
+  if ns.BuildNameIndex then ns.BuildNameIndex() end
+  local low = string.lower(text or "")
+  local n = 0
+  for name in pairs(ns.nameByLower or {}) do
+    if #name > 3 and low:find(name, 1, true) then n = n + 1 end
+  end
+  return n
 end
 
 -- News log: what each set of notes changed --------------------------------------
@@ -454,7 +631,7 @@ local function onTooltip(tt, data)
   tt:AddLine(" ")
   -- Normally just the verdict. Hold Shift for the full forecast.
   if not (IsShiftKeyDown and IsShiftKeyDown()) then
-    tt:AddLine("GoldOracle: " .. SIGNALS()[p.signal or "HOLD"], 1, 1, 1)
+    tt:AddLine(ns.C.accent .. "GoldOracle: |r" .. SIGNALS()[p.signal or "HOLD"], 1, 1, 1)
     return
   end
   tt:AddLine("GoldOracle: " .. ns.FormatForecast(p, false), 1, 1, 1, true)
@@ -493,26 +670,18 @@ local linkBox
 function ns.ShowLink(url, label)
   if not url then return end
   if not linkBox then
-    local f = CreateFrame("Frame", "GoldOracleLinkBox", UIParent, "BackdropTemplate")
-    f:SetSize(520, 120); f:SetPoint("CENTER", 0, 120); f:SetFrameStrata("FULLSCREEN_DIALOG")
-    if ns.Skin and f.SetBackdrop then
-      f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
-      f:SetBackdropColor(unpack(ns.Skin.panel)); f:SetBackdropBorderColor(unpack(ns.Skin.accent))
-    end
-    f:EnableMouse(true); f:SetMovable(true); f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", f.StartMoving); f:SetScript("OnDragStop", f.StopMovingOrSizing)
-    f.title = ns.Text(f, "GoldOracleFont_Header"); f.title:SetPoint("TOPLEFT", 12, -10); f.title:SetPoint("RIGHT", -40, 0)
-    f.title:SetJustifyH("LEFT"); if f.title.SetWordWrap then f.title:SetWordWrap(false) end
-    f.eb = ns.EditBox(f, 496, 26); f.eb:SetPoint("TOPLEFT", 12, -40)
+    local f = ns.DialogFrame("GoldOracleLinkBox", 540, 136, "", "FULLSCREEN_DIALOG")
+    f:ClearAllPoints(); f:SetPoint("CENTER", 0, 120)
+    f.title:SetFontObject("GoldOracleFont_Title")
+    f.title:SetPoint("RIGHT", f.close, "LEFT", -10, 0); f.title:SetJustifyH("LEFT")
+    if f.title.SetWordWrap then f.title:SetWordWrap(false) end
+    f.eb = ns.EditBox(f, 508, 30); f.eb:SetPoint("TOPLEFT", 16, -60)
     f.eb:SetScript("OnTextChanged", function(self, user) if user then self:SetText(f.url); self:HighlightText() end end)
     f.eb:SetScript("OnEscapePressed", function() f:Hide() end)
     f.eb:SetScript("OnEnterPressed", function() f:Hide() end)
-    f.eb:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
-    f.hint = ns.Text(f, "GoldOracleFont_Muted"); f.hint:SetPoint("TOPLEFT", 12, -76)
-    f.hint:SetText("Press Ctrl+C to copy, then paste it into your browser. Escape closes this.")
-    local close = ns.Button(f, "X", 26, 24); close:SetPoint("TOPRIGHT", -8, -8)
-    close:SetScript("OnClick", function() f:Hide() end)
-    tinsert(UISpecialFrames, "GoldOracleLinkBox")
+    f.eb:HookScript("OnEditFocusGained", function(self) self:HighlightText() end)
+    f.hint = ns.Text(f, "GoldOracleFont_Muted"); f.hint:SetPoint("TOPLEFT", 18, -102)
+    f.hint:SetText("Press Ctrl+C to copy, then paste it in your browser. Esc closes this.")
     linkBox = f
   end
   label = (label or "Blizzard post"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")

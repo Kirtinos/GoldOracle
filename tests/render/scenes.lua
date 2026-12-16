@@ -1,0 +1,122 @@
+-- Sample data and one picture per window. Run: lua-host scenes.lua (from tests/render)
+dofile((os.getenv("GOLDORACLE_DIR") or "../..") .. "/tests/render/sim.lua")
+local ns = NS
+local OUT = os.getenv("OUT") or "."
+local DAY = 86400
+local now = ns.Now()
+math.randomseed(7)
+
+-- prices: 30 days, every 12 hours, with listed counts
+local items = { [13463] = 8060, [13468] = 421000, [13510] = 680000, [8846] = 7100, [12363] = 92000, [14047] = 1050,
+  [13466] = 6000, [14256] = 56000, [7078] = 18000, [12360] = 194000 }
+local shape = { [13463] = function(d) return d < 15 and (0.92 + d * 0.012) or (1.10 - (d - 15) * 0.008) end }
+for id, base in pairs(items) do
+  local h = {}
+  for i = 60, 0, -1 do
+    local d = (60 - i) / 2
+    local k = shape[id] and shape[id](d) or (1 + 0.06 * math.sin(d / 4))
+    h[#h + 1] = { now - i * DAY / 2, math.floor(base * k * (0.97 + math.random() * 0.06)), math.random(300, 1400) }
+  end
+  h[#h][2] = base
+  ns.db.prices[id] = h
+  ns.db.watch[id] = (id == 13463 or id == 13468) or nil
+end
+ns.market = ns.market or {}
+ns.market.generated = now - 12 * 60
+ns.db.pastUntil = now - 14 * DAY
+-- news and events
+ns.db.signals = {
+  { id = 13463, name = "Dreamfoil", kind = "craft", dir = -1, mag = 0.2, conf = 0.8, reason = "recipes need less of it: demand falls",
+    src = "2026-12-11 hotfix", t = now - 5 * DAY, url = "https://example.invalid/hotfix" },
+  { id = 13463, name = "Dreamfoil", kind = "announce", dir = 1, mag = 0.03, conf = 0.4, reason = "Blackwing Lair opens Jan 13: raid demand",
+    src = "Forever roadmap", url = "https://example.invalid/post", t = now - 20 * DAY },
+  { id = 13510, name = "Flask of the Titans", kind = "announce", dir = 1, mag = 0.06, conf = 0.6, reason = "Blackwing Lair opens: flask demand",
+    src = "blue post", t = now - 1 * DAY },
+}
+ns.db.events = {
+  { name = "Feast of Winter Veil", t = now - 2 * DAY, endT = now + 17 * DAY, kind = "holiday", items = { 6889 } },
+  { name = "Darkmoon Faire", t = now + 19 * DAY, endT = now + 25 * DAY, kind = "holiday" },
+  { name = "Blackwing Lair opens", t = now + 28 * DAY, kind = "raid", auto = true },
+}
+-- ledger: sales, buys, gold changes on two characters
+local L = ns.db.ledger.events
+local function ev(t) L[#L + 1] = t end
+ev({ type = "sold", name = "Dreamfoil", id = 13463, qty = 40, net = 40 * 8810, cost = 0, strat = "looted", t = now - 7 * DAY, char = "Zug" })
+ev({ type = "bought", name = "Dreamfoil", id = 13463, qty = 20, cost = 20 * 7140, t = now - 20 * DAY, char = "Zug" })
+ev({ type = "sold", name = "Flask of the Titans", id = 13510, qty = 3, net = 3 * 670000, cost = 3 * 500000, strat = "flipped", t = now - 2 * DAY, char = "Zug" })
+ns.db.money.since = now - 9 * DAY
+local cats = { { "herb", 1012000 }, { "alch", 660500 }, { "skin", 364000 }, { "loot", 221000 }, { "vendor", 120700 }, { "quest", 73000 },
+  { "tradein", 50000 }, { "mailin", 50000 }, { "repair", -129500 }, { "ahbuy", -397000 }, { "ahfee", -82000 }, { "flight", -46500 }, { "vendbuy", -29000 } }
+for i, c in ipairs(cats) do
+  ns.db.money.tx[#ns.db.money.tx + 1] = { t = now - (i % 7) * DAY - i * 3000, char = (i % 3 == 0) and "Huntoid" or "Zug", amt = c[2], cat = c[1] }
+end
+ns.db.chars["Zug"] = { gold = 5880000, bags = { [13463] = 40, [8846] = 12 }, bank = {}, class = "ROGUE" }
+ns.db.chars["Huntoid"] = { gold = 2110000, bags = {}, bank = {}, class = "HUNTER" }
+ns.db.chars["Healbot"] = { gold = 1180000, bags = {}, bank = {}, class = "PRIEST" }
+ns.db.money.worth = {}
+for i = 7 * 6, 0, -1 do
+  local t = now - i * DAY / 6
+  local v = 7000000 + (42 - i) * 120000 + math.random(0, 200000)
+  ns.db.money.worth[#ns.db.money.worth + 1] = { t, v, v * 0.6, { Zug = v * 0.7, Huntoid = v * 0.2, Healbot = v * 0.1 } }
+end
+-- graded forecasts for the track record card
+ns.db.grades = {}
+for i = 1, 48 do ns.db.grades[i] = { t = now - (48 - i) * DAY / 2, pct = -0.1, actual = (i % 3 == 0) and 0.05 or -0.09, hit = i % 3 ~= 0, dirHit = i % 4 ~= 0 } end
+
+if os.getenv("NOMEDIA") then ns.MEDIA = nil end
+local theme = os.getenv("THEME")
+if theme then ns.SetTheme(theme) end
+local suffix = theme and ("-" .. theme) or ""
+
+-- Forecast
+ns.ToggleMain()
+SETTLE(); ns.RefreshUI()
+DUMP(OUT .. "/forecast" .. suffix .. ".json", { GoldOracleFrame })
+-- Chart window
+ns.ShowChart(ns.Predict(13463))
+SETTLE(); ns.ShowChart(ns.Predict(13463))
+DUMP(OUT .. "/chart" .. suffix .. ".json", { GoldOracleChart })
+GoldOracleChart:Hide()
+-- Operations with deals
+ns.deals = {
+  { id = 13468, name = "Black Lotus", kind = "resale", qty = 2, maxUnit = 315000, relist = 421000, profit = 94000, roi = 0.30, days = 0.4, score = 9, cost = 630000 },
+  { id = 13510, name = "Flask of the Titans", kind = "resale", qty = 1, maxUnit = 520000, relist = 660000, profit = 129000, roi = 0.25, days = 2, score = 8.6, cost = 520000,
+    notes = { "14 sold this week" } },
+  { id = 12363, name = "Arcane Crystal", kind = "vendor", qty = 4, maxUnit = 74000, relist = 92000, profit = 13500, roi = 0.2, days = 1.1, score = 6, cost = 296000 },
+  { id = 14047, name = "Runecloth", kind = "resale", qty = 20, maxUnit = 800, relist = 1050, profit = 3800, roi = 0.24, days = 0.6, score = 4, cost = 16000, crash = true },
+  { id = 7078, name = "Essence of Fire", kind = "blackwater", qty = 3, maxUnit = 14000, relist = 18000, profit = 9000, roi = 0.21, days = 1.5, score = 3, cost = 42000, typo = false },
+}
+ns.lastPass = { t = now - 120, label = "Snipe pass", items = 148, secs = 41 }
+ns.ToggleOperations()
+ns.OperationsSelect(1, 2)
+DUMP(OUT .. "/operations" .. suffix .. ".json", { GoldOracleOperations })
+-- Ledger
+ns.ToggleLedger()
+DUMP(OUT .. "/ledger" .. suffix .. ".json", { GoldOracleLedger })
+ns.db.opts.worthChar = "Zug"; ns.RefreshLedgerUI()
+DUMP(OUT .. "/ledger-char" .. suffix .. ".json", { GoldOracleLedger })
+ns.db.opts.worthChar = nil
+-- Tools (crafting)
+for _, k in ipairs({ "crafting", "cooldowns", "alerts" }) do ns.SetModule(k, true) end
+CORE:Fire("TRADE_SKILL_SHOW"); RUN_TIMERS()
+ns.AddAlert(13468, "<", 400000)
+ns.OpenTool("crafting")
+ns.ToolsSelect(1)
+DUMP(OUT .. "/tools" .. suffix .. ".json", { GoldOracleTools })
+-- dialogs
+ns.ToggleModules(); DUMP(OUT .. "/settings" .. suffix .. ".json", { GoldOracleModules }); ns.ToggleModules()
+ns.ToggleSniperSettings(); DUMP(OUT .. "/sniper" .. suffix .. ".json", { GoldOracleSniper }); ns.ToggleSniperSettings()
+ns.ToggleEvents(); DUMP(OUT .. "/events" .. suffix .. ".json", { GoldOracleEvents }); ns.ToggleEvents()
+ns.ShowPaste(); DUMP(OUT .. "/paste" .. suffix .. ".json", { GoldOraclePaste }); GoldOraclePaste:Hide()
+ns.ShowLink("https://example.invalid/hotfixes-december-11", "Dec 11 hotfix · Blizzard forums"); DUMP(OUT .. "/link" .. suffix .. ".json", { GoldOracleLinkBox })
+-- small pieces
+for _, p in pairs(ns.panes) do p:Hide() end
+ns.ProgressStart("Snipe pass · Arcane Crystal", 148, function() end)
+ns.ProgressUpdate(92)
+GoldOracleProgress.value = 0.62; GoldOracleProgress.bar:SetValue(0.62)
+GoldOracleProgress:ClearAllPoints(); GoldOracleProgress:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 40, -40)
+DUMP(OUT .. "/progress" .. suffix .. ".json", { GoldOracleProgress })
+ns.Menu({ { text = "Price chart" }, { text = "Explain in chat" }, { text = "Watch this item" }, { sep = true }, { text = "Find on AH", disabled = true },
+  { text = "Source: Dec 11 hotfix" } }, "Dreamfoil")
+GoldOracleMenu:ClearAllPoints(); GoldOracleMenu:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 40, -140)
+DUMP(OUT .. "/menu" .. suffix .. ".json", { GoldOracleMenu })

@@ -47,7 +47,9 @@ function ns.FarmStop()
 end
 
 function ns.ResumeSession()
-  if ns.db.activeSession then
+  -- Farming sessions were removed in 0.18 (with the Farms tab): drop one left running.
+  if ns.db.activeSession then ns.db.activeSession = nil end
+  if false then
     session = ns.db.activeSession
     session.lastMoney = GetMoney()
     ns.Print("Resumed farming session: " .. (ns.FarmByKey[session.key] and ns.FarmByKey[session.key].name or session.key))
@@ -104,6 +106,7 @@ end
 -- Hint when you arrive in a zone with farms for you.
 local lastZoneHint
 function ns.OnZone()
+  do return end   -- zone farm hints went with the Farms tab (0.18)
   local zone = GetRealZoneText and GetRealZoneText()
   if not zone or zone == lastZoneHint or session then return end
   lastZoneHint = zone
