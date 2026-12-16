@@ -118,6 +118,11 @@ DUMP(OUT .. "/ledger" .. suffix .. ".json", { GoldOracleLedger })
 ns.db.opts.worthChar = "Zug"; ns.RefreshLedgerUI()
 DUMP(OUT .. "/ledger-char" .. suffix .. ".json", { GoldOracleLedger })
 ns.db.opts.worthChar = nil
+ns.db.chars["Zug"].bank = { [13468] = 3, [14047] = 160 }
+ns.db.chars["Huntoid"].bags = { [13463] = 12, [12363] = 6, [7078] = 9 }
+ns.SetLedgerView("inv")
+DUMP(OUT .. "/ledger-inv" .. suffix .. ".json", { GoldOracleLedger })
+ns.SetLedgerView("overview")
 -- Tools (crafting)
 for _, k in ipairs({ "crafting", "cooldowns", "alerts" }) do ns.SetModule(k, true) end
 CORE:Fire("TRADE_SKILL_SHOW"); RUN_TIMERS()

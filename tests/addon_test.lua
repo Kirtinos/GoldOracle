@@ -550,6 +550,7 @@ do
   ns.db.opts.worthChar = "Alt"
   ns.ToggleLedger(); ns.RefreshLedgerUI()
   ns.db.opts.worthChar = nil
+  ns.SetLedgerView("inv"); ns.SetLedgerView("overview")
   ns.ToggleLedger()
   print("net worth per character check: ok")
 end

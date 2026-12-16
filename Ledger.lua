@@ -302,7 +302,7 @@ end
 -- Overview (by category, like a bank statement summary), Transactions (every change to your
 -- gold), Auction items (what sold, for how much, and what it cost you). Net worth chart below.
 local win, tiles, views, view, range = nil, {}, {}, "overview", 7
-local ovCards, txList, itemList, chart, chartCard, periodSeg, viewSeg, dropdown
+local ovCards, txList, itemList, invList, invNote, chart, chartCard, periodSeg, viewSeg, dropdown
 
 local function money(c, sign)
   if not c then return "-" end
@@ -314,6 +314,7 @@ local HINTS = {
   overview = "Categories come from where you were: vendor, mailbox, auction house, trade…",
   tx = "Newest first · categories come from where you were",
   items = "Earned is after the 5% auction cut · cost is what you paid to resell",
+  inv = "Bags and banks at auction price, or vendor price when that's higher",
 }
 
 local CAT_ICON = {
@@ -558,6 +559,54 @@ local function itemItems()
   return out
 end
 
+-- Inventory: every item in your bags and banks (one character, or all of them), what one is
+-- worth (auction price, or the vendor price when that's higher) and what they're worth together.
+local function invItems(who)
+  local held, total = {}, 0
+  for name, c in pairs(ns.db.chars) do
+    if not who or who == name then
+      for _, src in ipairs({ { c.bags or {}, false }, { c.bank or {}, true } }) do
+        for id, n in pairs(src[1]) do
+          local h = held[id]
+          if not h then h = { id = id, n = 0, who = {} }; held[id] = h end
+          h.n = h.n + n
+          h.who[name] = (h.who[name] or 0) + n
+          if src[2] then h.bank = (h.bank or 0) + n end
+        end
+      end
+    end
+  end
+  local list = {}
+  for id, h in pairs(held) do
+    local each, how = ns.ItemValue(id)
+    local vendor = ns.VendorPrice and ns.VendorPrice(id)
+    if vendor and vendor > (each or 0) then each, how = vendor, "vendor" end
+    h.each, h.how, h.value = each or 0, how, (each or 0) * h.n
+    total = total + h.value
+    list[#list + 1] = h
+  end
+  table.sort(list, function(a, b) if a.value ~= b.value then return a.value > b.value end return a.n > b.n end)
+  local top = list[1] and list[1].value or 0
+  local out, C = {}, ns.C
+  for _, h in ipairs(list) do
+    local name = ns.ItemName(h.id) or ("item " .. h.id)
+    local where = {}
+    for ch, n in pairs(h.who) do where[#where + 1] = ch .. " " .. n end
+    table.sort(where)
+    local whereText = table.concat(where, " · ")
+    if h.bank and h.bank == h.n then whereText = whereText .. C.muted .. "  (bank)|r"
+    elseif h.bank then whereText = whereText .. C.muted .. "  (" .. h.bank .. " in bank)|r" end
+    out[#out + 1] = { key = "inv" .. h.id, itemID = h.id, title = name, cols = {
+      name = name, where = whereText, qty = tostring(h.n),
+      each = h.each > 0 and ns.Money(h.each) or (C.muted .. "no price|r"),
+      value = h.value > 0 and (C.text .. ns.Money(h.value) .. "|r") or (C.muted .. "-|r"),
+      share = (h.value > 0 and top > 0) and { bar = h.value / top, color = "accent" } or "",
+      how = h.how == "vendor" and (C.muted .. "vendor|r") or (h.each > 0 and (C.muted .. "auction|r") or ""),
+    } }
+  end
+  return out, total, #list
+end
+
 -- Daily totals of money in over the period, for the little trend on the card.
 local function dailyIn(days)
   days = math.min(days or 14, 14)
@@ -629,6 +678,11 @@ function ns.RefreshLedgerUI()
   for k, f in pairs(views) do if k == view then f:Show() else f:Hide() end end
   if view == "overview" then refreshCard(ovCards["in"], sum); refreshCard(ovCards.out, sum)
   elseif view == "tx" then txList:SetItems(txItems(), "No gold changes recorded yet. They're recorded from now on as you play.")
+  elseif view == "inv" then
+    local rows, total, n = invItems(who)
+    invList:SetItems(rows, "No bags or banks recorded yet. Open your bags, and your bank once, on each character.")
+    invNote:SetText(string.format("%s%d items · worth|r %s%s|r%s", C.muted, n, C.text, ns.Money(total),
+      who and (C.muted .. "  · " .. who .. " only (net worth card)|r") or (C.muted .. "  · all characters|r")))
   else itemList:SetItems(itemItems(), "No auction sales yet. Open your mailbox after auctions sell, expire or are won.") end
   -- chart
   local weekAgo, nowV
@@ -682,7 +736,7 @@ function ns.ToggleLedger()
     periodSeg = ns.Seg(win, { { key = 7, label = "7 days" }, { key = 30, label = "30 days" }, { key = "all", label = "All time" } },
       function(k) range = (k ~= "all") and k or nil; ns.RefreshLedgerUI() end, { h = 32, pad = 28 })
     periodSeg:SetPoint("TOPLEFT", 12, y)
-    viewSeg = ns.Seg(win, { { key = "overview", label = "Overview" }, { key = "tx", label = "Transactions" }, { key = "items", label = "Auction items" } },
+    viewSeg = ns.Seg(win, { { key = "overview", label = "Overview" }, { key = "inv", label = "Inventory" }, { key = "tx", label = "Transactions" }, { key = "items", label = "Auction items" } },
       function(k) view = k; ns.RefreshLedgerUI() end, { h = 32, pad = 26 })
     viewSeg:SetPoint("TOPRIGHT", -12, y)
     y = y - 42
@@ -720,6 +774,16 @@ function ns.ToggleLedger()
       { key = "profit", label = "Profit", w = 106, justify = "RIGHT" }, { key = "rate", label = "Sold rate", w = 86, padL = 14 },
       { key = "unsold", label = "Unsold", w = 56, justify = "RIGHT" } } })
     views.items = itemList.frame
+    -- inventory: a line with the total, then the items
+    local inv = CreateFrame("Frame", nil, win)
+    inv:SetPoint("TOPLEFT", 12, y); inv:SetSize(W - 24, h)
+    invNote = ns.Text(inv, "GoldOracleFont_Body"); invNote:SetPoint("TOPLEFT", 4, -2); invNote:SetJustifyH("LEFT")
+    invList = ns.RowList(inv, 0, -24, W - 24, { rows = math.max(3, rows - 1), icon = true, cols = {
+      { key = "name", label = "Item", w = 196 }, { key = "where", label = "Where", w = 214 },
+      { key = "qty", label = "Qty", w = 46, justify = "RIGHT" }, { key = "each", label = "Each", w = 88, justify = "RIGHT" },
+      { key = "value", label = "Value", w = 98, justify = "RIGHT" }, { key = "share", label = "", w = 70, padL = 10 },
+      { key = "how", label = "Price", w = 52 } } })
+    views.inv = inv
     win:HookScript("OnShow", function() ns.RecordWorth(); ns.RefreshLedgerUI() end)
     win:HookScript("OnHide", function() if dropdown then dropdown:Hide() end end)
   end
