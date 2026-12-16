@@ -673,6 +673,14 @@ function ns.TooltipPriceLines(id)
   local age = ns.Now() - t
   local ac = age < 6 * 3600 and "|cff5cff8a" or (age < 48 * 3600 and "|cffffe066" or "|cffff8a6b")
   out[#out + 1] = L .. "Latest:|r " .. ac .. ago(t) .. "|r"
+  -- Shift: what the ones you have would sell for (this character's bags and bank)
+  if IsShiftKeyDown and IsShiftKeyDown() then
+    local n = (GetItemCount and GetItemCount(id, true)) or (ns.CountOwned and ns.CountOwned(id)) or 0
+    if type(n) == "number" and n > 0 then
+      out[#out + 1] = string.format("%sYour %d:|r %s |cff9a9a9a· %s after the 5%% cut|r", L, n,
+        ns.CoinText(price * n), ns.CoinText(price * n * 0.95))
+    end
+  end
   return out
 end
 

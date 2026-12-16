@@ -518,11 +518,15 @@ do
   assert(lines[#lines]:find("GoldOracle: ", 1, true), "verdict line last")
   local plain = plainOf(lines[#lines])
   assert(plain == "GoldOracle: BUY" or plain == "GoldOracle: SELL" or plain == "GoldOracle: HOLD", plain)
-  local oldShift = IsShiftKeyDown
+  local oldShift, oldCount = IsShiftKeyDown, GetItemCount
   IsShiftKeyDown = function() return true end
+  GetItemCount = function(id) return id == 8846 and 20 or 0 end
   lines = {}; cb(tt, { id = 8846 })
   assert(#lines > 5, "Shift should show the full forecast")
-  IsShiftKeyDown = oldShift
+  local yours
+  for _, l in ipairs(lines) do if l:find("Your ", 1, true) then yours = l end end
+  assert(yours and yours:find("after the 5% cut", 1, true), "Shift: value of the ones you have")
+  IsShiftKeyDown, GetItemCount = oldShift, oldCount
   ns.db.prices[8846] = savedP; ns.ForgetPrediction(8846)
   -- an item GoldOracle doesn't track: price from the companion's every-item table
   local saveM = ns.market
