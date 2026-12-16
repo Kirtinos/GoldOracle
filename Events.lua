@@ -9,6 +9,7 @@ ns.EventKinds = {
   fire   = { label = "Fire raid", peak = 0.15, ids = { 7068, 7077, 7078, 13457 } },
   launch = { label = "Launch / new phase", peak = 0.10, cats = { herb = true, ore = true, bar = true, cloth = true, leather = true } },
   custom = { label = "Custom", peak = 0.10 },
+  holiday = { label = "Holiday (in-game calendar)", peak = 0 },   -- items and size set per holiday (Extra1.lua)
 }
 local RAMP_BEFORE, FADE_AFTER = 7 * DAY, 3 * DAY
 
@@ -20,11 +21,16 @@ local function affects(ev, id)
   return info and k.cats and k.cats[info.cat] or false
 end
 
--- Demand shape around an event: rises over 7 days, peaks at the event, fades over 3.
-local function shape(t, T)
-  if t <= T - RAMP_BEFORE or t >= T + FADE_AFTER then return 0 end
-  if t <= T then return (t - (T - RAMP_BEFORE)) / RAMP_BEFORE end
-  return 1 - (t - T) / FADE_AFTER
+-- Demand shape around an event: rises over 7 days (or ev.ramp), peaks at the event, fades
+-- over 3. An event with an end (holidays) stays at its peak until it ends, then fades.
+local function shape(t, ev)
+  local T = ev.t
+  local E = ev.endT or T
+  local ramp = ev.ramp or RAMP_BEFORE
+  if t <= T - ramp or t >= E + FADE_AFTER then return 0 end
+  if t <= T then return (t - (T - ramp)) / ramp end
+  if t <= E then return 1 end
+  return 1 - (t - E) / FADE_AFTER
 end
 
 -- Weekly raid reset (EU Wednesday 05:00 CET / US Tuesday 07:00 PST): a small, regular bump.
@@ -37,7 +43,7 @@ function ns.UpcomingEvents(now)
   now = now or ns.Now()
   local list = {}
   for _, ev in ipairs(ns.db.events) do
-    if ev.t > now - FADE_AFTER then list[#list + 1] = ev end
+    if (ev.endT or ev.t) > now - FADE_AFTER then list[#list + 1] = ev end
   end
   if ns.db.opts.raidResetEvent ~= false then
     local r = nextReset(now)
@@ -57,7 +63,7 @@ function ns.EventEffect(id, days, hasSeason)
     if affects(ev, id) and not (ev.weekly and hasSeason) then
       local k = ns.EventKinds[ev.kind] or ns.EventKinds.custom
       local peak = ev.weekly and 0.03 or (ev.peak or k.peak)
-      local d = peak * (shape(now + days * DAY, ev.t) - shape(now, ev.t))
+      local d = peak * (shape(now + days * DAY, ev) - shape(now, ev))
       if math.abs(d) > 0.002 then
         total = total + d
         if not ev.weekly or not names[ev.name] then names[#names + 1] = ev.name; names[ev.name] = true end

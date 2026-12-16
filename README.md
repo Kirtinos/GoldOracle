@@ -556,6 +556,20 @@ Your `config.ini` needs `addon_dir` set (the `[game]` section) for this.
 - **Data by Umbral Market** (https://umbralmarket.com/forever). Their terms ask for this
   credit wherever the prices are shown: it's in the Settings window and on the chart.
 
+## Holidays from the in-game calendar (v0.17.2)
+
+GoldOracle reads the game's own calendar at login (quietly, no window opens) and puts its
+holidays on the event calendar with their real start and end. Holidays that move prices
+push the forecast for their items: demand builds before the start, holds while the holiday
+runs and eases off after it ends.
+
+- **Darkmoon Faire:** leathers, bars and the beast drops used for ticket turn-ins.
+- **Feast of Winter Veil:** Small Egg (Egg Nog and the cookies for Greatfather Winter).
+- Other holidays are shown on the calendar and charts but don't move forecasts.
+
+Like other events, they have their own weight in forecast grading, so it learns how much
+they really matter.
+
 ## Announcements and blue posts (v0.13)
 
 Besides hotfixes, GoldOracle reads Blizzard's announcements and other blue posts:

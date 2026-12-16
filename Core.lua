@@ -10,7 +10,7 @@ local DEFAULTS = {
   opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.17.1"
+ns.VERSION = "0.17.2"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -428,6 +428,7 @@ local FILE_CHECK = {
   { "History.lua", "LoadHistory", "HistoryFor", "HistoryURL", "PrintHistory" },
   { "Health.lua", "LoginHealth", "PrintHealth" },
   { "FarmsData.lua" },
+  { "Extra1.lua", "ReadGameCalendar", "SaveCalendarHolidays", "RequestGameCalendar" },
 }
 function ns.CheckFiles()
   local missing = {}
@@ -499,7 +500,8 @@ f:SetScript("OnEvent", function(_, event, ...)
       "COMMODITY_PURCHASE_FAILED", "OWNED_AUCTIONS_UPDATED", "AUCTION_CANCELED",
       "BAG_UPDATE_DELAYED", "BANKFRAME_OPENED", "PLAYERBANKSLOTS_CHANGED", "PLAYER_LOGOUT",
       "BAG_UPDATE_COOLDOWN", "TRADE_SHOW", "TRADE_CLOSED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
-      "TRAINER_SHOW", "TRAINER_CLOSED", "LOOT_OPENED", "LOOT_CLOSED", "QUEST_TURNED_IN" }) do
+      "TRAINER_SHOW", "TRAINER_CLOSED", "LOOT_OPENED", "LOOT_CLOSED", "QUEST_TURNED_IN",
+      "CALENDAR_UPDATE_EVENT_LIST" }) do
       listen(e)
     end
     ns.PlayerProfile()
@@ -513,6 +515,7 @@ f:SetScript("OnEvent", function(_, event, ...)
         ns.Print("Not loaded yet: " .. table.concat(ns.missingFiles, ", ") .. ". Close the game fully and start it again.")
       end)
     end
+    C_Timer.After(10, function() ns.RequestGameCalendar() end)   -- holidays from the in-game calendar
     C_Timer.After(5, function()
       ns.LoginHealth()
       ns.LoadHistory()
@@ -587,6 +590,7 @@ f:SetScript("OnEvent", function(_, event, ...)
   elseif event == "TRAINER_CLOSED" then ns.MoneyContext("trainer", false)
   elseif event == "LOOT_OPENED" then ns.MoneyContext("loot", true)
   elseif event == "LOOT_CLOSED" then ns.MoneyContext("loot", false)
+  elseif event == "CALENDAR_UPDATE_EVENT_LIST" then ns.ReadGameCalendar()
   elseif event == "QUEST_TURNED_IN" then ns.MoneyQuestReward(select(3, ...))
   end
 end)

@@ -855,3 +855,46 @@ do
   ns.db.ledger.events = savedEv
   print("earlier sales check: ok")
 end
+-- holidays from the in-game calendar
+do
+  local now = ns.Now()
+  local function ct(t) local d = date("*t", t); return { year = d.year, month = d.month, monthDay = d.day, hour = d.hour, minute = d.min } end
+  local hol = {
+    { title = "Feast of Winter Veil", s = now - 86400, e = now + 17 * 86400 },
+    { title = "Darkmoon Faire", s = now + 8 * 86400, e = now + 15 * 86400 },
+    { title = "Gurubashi Arena Booty Run", s = now + 4 * 86400, e = now + 4 * 86400 + 7200 },
+  }
+  local cur = date("*t", now)
+  local shown = { month = (cur.month % 12) + 1, year = cur.year }       -- calendar window was on another month
+  local setTo
+  C_Calendar = {
+    OpenCalendar = function() end,
+    GetMonthInfo = function(off) return { month = shown.month, year = shown.year, numDays = 31 } end,
+    SetAbsMonth = function(m, y) setTo = { m, y } end,
+    GetNumDayEvents = function(off, day) return 3 end,
+    GetDayEvent = function(off, day, i)
+      local h = hol[i]
+      return { title = h.title, calendarType = "HOLIDAY", startTime = ct(h.s), endTime = ct(h.e), sequenceType = "ONGOING" }
+    end,
+  }
+  ns.db.events = { { name = "Blackwing Lair", t = now + 20 * 86400, kind = "raid", auto = true } }
+  local n, moving = ns.ReadGameCalendar(true)
+  assert(n == 3 and moving == 2, "holidays read: " .. tostring(n) .. "/" .. tostring(moving))
+  assert(setTo[1] == shown.month, "calendar window put back on its month")
+  assert(#ns.db.events == 4, "kept your other events: " .. #ns.db.events)
+  local wv
+  for _, e in ipairs(ns.db.events) do if e.name == "Feast of Winter Veil" then wv = e end end
+  assert(wv and wv.endT and wv.items[1] == 6889, "Winter Veil saved with its end and Small Egg")
+  local egg = ns.EventEffect(6889, 7)
+  assert(math.abs(egg) < 0.001, "Winter Veil already at its peak: no further rise this week (" .. egg .. ")")
+  local egg20 = ns.EventEffect(6889, 21)
+  assert(egg20 < -0.05, "Small Egg falls back after Winter Veil ends: " .. egg20)
+  local leather = ns.EventEffect(2318, 7)
+  assert(leather > 0.03, "Darkmoon Faire next week lifts Light Leather: " .. leather)
+  n = ns.ReadGameCalendar(true)
+  assert(#ns.db.events == 4, "re-reading replaces, doesn't duplicate")
+  C_Calendar = nil
+  assert(ns.ReadGameCalendar(true) == 0, "no calendar API: nothing happens")
+  ns.db.events = {}
+  print("game calendar check: ok")
+end
