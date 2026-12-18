@@ -982,6 +982,11 @@ do
   ns.ShowChart(ns.Predict(13468, 7))
   assert(ns.ChartLayer("events") == true, "a normal chart gets its layers back")
   ns.MarketSearch("")
+  -- a name the game sends later is kept and used
+  ns.GotName(99001, "Glimmering Test Shard")
+  assert(ns.ItemName(99001) == "Glimmering Test Shard", "name kept")
+  ns.GotName(99002, "")
+  assert(ns.ItemName(99002) == nil, "a blank name isn't kept")
   ns.ToggleMarket()
   ns.market = keepMarket
   print("market tab check: ok")

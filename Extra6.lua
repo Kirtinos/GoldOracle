@@ -100,6 +100,35 @@ function ns.MarketNamesLeft()
   return left
 end
 
+-- Ask the game for one item's name; when it arrives, keep it and update the list (once a second).
+local pending = false
+local function got(id, n)
+  n = real(n)
+  ns.db.mnames = ns.db.mnames or {}
+  if not n then return end
+  ns.db.mnames[id] = n
+  if not pending and C_Timer then
+    pending = true
+    C_Timer.After(1, function() pending = false; if ns.RefreshMarketUI then ns.RefreshMarketUI(true) end end)
+  end
+end
+local asked = {}
+function ns.AskName(id)
+  if asked[id] or nameOf(id) then return end
+  asked[id] = true
+  if Item and Item.CreateFromItemID then
+    local ok, item = pcall(Item.CreateFromItemID, Item, id)
+    if ok and item and item.ContinueOnItemLoad and not (item.IsItemEmpty and item:IsItemEmpty()) then
+      pcall(item.ContinueOnItemLoad, item, function()
+        got(id, (item.GetItemName and item:GetItemName()) or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)))
+      end)
+      return
+    end
+  end
+  if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+end
+ns.GotName = got
+
 -- In passes: ask for every unknown name, then go round again for the ones that didn't come
 -- back (the game drops requests when asked for too many). Stops when a pass finds no new
 -- names twice in a row, or the tab closes.
@@ -128,28 +157,19 @@ function ns.LoadMarketNames(onDone)
         end
         return
       end
-      if not knownName(id) and C_Item and C_Item.RequestLoadItemDataByID then
-        pcall(C_Item.RequestLoadItemDataByID, id)
-      end
+      if not knownName(id) then asked[id] = nil; ns.AskName(id) end   -- a new pass may ask again
     end
     if ns.RefreshMarketUI and i % 400 < 40 then ns.RefreshMarketUI(true) end
   end)
 end
 
-local pending = false
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+ev:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 ev:SetScript("OnEvent", function(_, _, id, ok)
-  if ok and id and ns.db and ns.db.mnames and not nameOf(id) then
+  if ok ~= false and type(id) == "number" and ns.db and ns.db.mnames and not nameOf(id) then
     local get = C_Item and C_Item.GetItemNameByID
-    local n = real(get and get(id)) or real(GetItemInfo and GetItemInfo(id))
-    if n then
-      ns.db.mnames[id] = n
-      if not pending and C_Timer then                      -- show new names once a second at most
-        pending = true
-        C_Timer.After(1, function() pending = false; if ns.RefreshMarketUI then ns.RefreshMarketUI(true) end end)
-      end
-    end
+    got(id, real(get and get(id)) or real(GetItemInfo and GetItemInfo(id)))
   end
 end)
 
@@ -176,7 +196,6 @@ local function rows()
   local items = {}
   for _, id in ipairs(ns.MarketIds()) do
     local name = nameOf(id)
-    if not name and q == "" and #items < SHOW then name = knownName(id) end   -- the rows shown: ask now
     if q == "" or (name and name:lower():find(q, 1, true)) then
       local a = all[id] or {}
       items[#items + 1] = { id = id, name = name, price = a[1], listed = a[2], sold = a[3] }
@@ -197,6 +216,7 @@ local function rows()
   local out = {}
   for i = 1, min(SHOW, #items) do
     local it = items[i]
+    if not it.name then it.name = knownName(it.id); if not it.name then ns.AskName(it.id) end end   -- shown: ask now
     local tracked = ns.db.watch[it.id] or (m.items and m.items[it.id])
     out[i] = { key = it.id, itemID = it.id, title = it.name, cols = {
       name = it.name or (c.muted .. "item " .. it.id .. " (loading name…)|r"),
@@ -318,7 +338,7 @@ local function build()
 
   list = ns.RowList(win, 12, y - 40, ns.WIN_W - 24, {
     rows = 7, icon = true, cols = COLS,
-    onSelect = function(it) selected = it; showDetail() end,
+    onSelect = function(it) selected = it; showDetail(); if not it.title then ns.RefreshMarketUI(true) end end,
     onShift = function(it) selected = it; showDetail(); openBig() end, shiftHint = "Shift-click: big chart",
     menu = function(it)
       local id = it.itemID
