@@ -40,9 +40,38 @@ end
 
 local function kindText(p) return p.kind == "announce" and "blue post" or "hotfix" end
 
-local function itemLine(it)
-  local arrow = it.dir > 0 and (C_UP .. "up|r ") or (it.dir < 0 and (C_DOWN .. "down|r ") or "")
-  return arrow .. it.name .. (it.reason and (C_MUTED .. " · " .. it.reason .. "|r") or "")
+-- "blue post: Herbalism: easier to get" -> "easier to get": the card already says what the post is
+local function shortReason(r)
+  if not r then return nil end
+  local n
+  r, n = r:gsub("^blue post:%s*", "")
+  if n > 0 then r = r:gsub("^[^:]+:%s+(.+)$", "%1") end   -- and the post's topic after it
+  return r
+end
+
+-- Items with the same change and reason share a line:
+-- "down Sungrass, Blindweed, Icecap · easier to get, more supply"
+local function groupLines(items, maxNames)
+  local groups, order = {}, {}
+  for _, it in ipairs(items) do
+    local key = (it.dir or 0) .. "|" .. (shortReason(it.reason) or "")
+    local g = groups[key]
+    if not g then g = { dir = it.dir or 0, reason = shortReason(it.reason), names = {} }; groups[key] = g; order[#order + 1] = g end
+    g.names[#g.names + 1] = it.name
+  end
+  local out = {}
+  for _, g in ipairs(order) do
+    local arrow = g.dir > 0 and (C_UP .. "up|r ") or (g.dir < 0 and (C_DOWN .. "down|r ") or "")
+    local names = g.names
+    local shown = names
+    if maxNames and #names > maxNames then
+      shown = {}
+      for i = 1, maxNames do shown[i] = names[i] end
+    end
+    local list = table.concat(shown, ", ") .. ((#shown < #names) and (C_MUTED .. " +" .. (#names - #shown) .. " more|r") or "")
+    out[#out + 1] = arrow .. list .. (g.reason and (C_MUTED .. " · " .. g.reason .. "|r") or "")
+  end
+  return out
 end
 
 -- The short version for the hover window: every post, its first few items.
@@ -54,9 +83,9 @@ function ns.TodayPostsText(posts)
     if i > 6 then lines[#lines + 1] = C_MUTED .. "+" .. (#posts - 6) .. " more · click to see all|r"; break end
     if i > 1 then lines[#lines + 1] = " " end
     lines[#lines + 1] = C_GOLD .. p.title .. "|r" .. C_MUTED .. "  " .. kindText(p) .. " · " .. ago(p.t) .. "|r"
-    for k, it in ipairs(p.items) do
-      if k > 3 then lines[#lines + 1] = C_MUTED .. "   +" .. (#p.items - 3) .. " more items|r"; break end
-      lines[#lines + 1] = "   " .. itemLine(it)
+    for k, l in ipairs(groupLines(p.items, 4)) do
+      if k > 3 then lines[#lines + 1] = C_MUTED .. "   and more · click to see all|r"; break end
+      lines[#lines + 1] = "   " .. l
     end
   end
   return table.concat(lines, "\n")
@@ -72,16 +101,40 @@ local win
 local function build()
   win = ns.DialogFrame("GoldOracleTodayPosts", 560, 480, "New posts today")
   local sc = CreateFrame("ScrollFrame", nil, win)
-  sc:SetPoint("TOPLEFT", 14, win.top); sc:SetPoint("BOTTOMRIGHT", -14, 14)
+  sc:SetPoint("TOPLEFT", 14, win.top); sc:SetPoint("BOTTOMRIGHT", -16, 14)
   local body = CreateFrame("Frame", nil, sc)
   body:SetSize(532, 400)
   sc:SetScrollChild(body)
   sc:EnableMouseWheel(true)
-  sc:SetScript("OnMouseWheel", function(self, delta)
-    local maxS = math.max(0, (body:GetHeight() or 0) - (self:GetHeight() or 0))
-    self:SetVerticalScroll(math.max(0, math.min(maxS, (self:GetVerticalScroll() or 0) - delta * 40)))
+  -- a thin bar on the right shows where you are; drag it or use the mouse wheel
+  local thumb = CreateFrame("Frame", nil, win)
+  thumb:SetWidth(5); thumb:EnableMouse(true)
+  thumb.box = ns.Box(thumb, { radius = 2, fill = "muted" })
+  local function maxScroll() return math.max(0, (body:GetHeight() or 0) - (sc:GetHeight() or 0)) end
+  function win:UpdateThumb()
+    local viewH, fullH = sc:GetHeight() or 0, body:GetHeight() or 0
+    if fullH <= viewH + 2 or viewH <= 0 then thumb:Hide(); return end
+    local h = math.max(28, viewH * viewH / fullH)
+    local top = (sc:GetVerticalScroll() or 0) / (fullH - viewH) * (viewH - h)
+    thumb:ClearAllPoints(); thumb:SetPoint("TOPRIGHT", win, "TOPRIGHT", -5, win.top - top); thumb:SetHeight(h); thumb:Show()
+  end
+  local function scrollTo(v)
+    sc:SetVerticalScroll(math.max(0, math.min(maxScroll(), v))); win:UpdateThumb()
+  end
+  sc:SetScript("OnMouseWheel", function(self, delta) scrollTo((self:GetVerticalScroll() or 0) - delta * 50) end)
+  thumb:SetScript("OnMouseDown", function(self)
+    local _, y0 = GetCursorPosition(); local s0 = sc:GetVerticalScroll() or 0
+    local scale = self:GetEffectiveScale()
+    self:SetScript("OnUpdate", function()
+      local _, y = GetCursorPosition()
+      local viewH, fullH = sc:GetHeight() or 1, body:GetHeight() or 1
+      local h = self:GetHeight() or 28
+      local per = (fullH - viewH) / math.max(1, viewH - h)
+      scrollTo(s0 + (y0 - y) / scale * per)
+    end)
   end)
-  win.sc, win.body, win.cards, win.empty = sc, body, {}, false
+  thumb:SetScript("OnMouseUp", function(self) self:SetScript("OnUpdate", nil) end)
+  win.sc, win.body, win.cards, win.empty, win.thumb = sc, body, {}, false, thumb
 end
 
 local function card(i)
@@ -89,11 +142,11 @@ local function card(i)
   if c then return c end
   c = CreateFrame("Frame", nil, win.body)
   c.box = ns.Box(c, { radius = 12, fill = { "card1", "card2" }, border = "cardBorder" })
-  c.title = ns.Text(c, "GoldOracleFont_Label"); c.title:SetPoint("TOPLEFT", 14, -12); c.title:SetPoint("RIGHT", -120, 0)
-  c.title:SetJustifyH("LEFT")
+  c.title = ns.Text(c, "GoldOracleFont_Label"); c.title:SetPoint("TOPLEFT", 14, -12); c.title:SetWidth(526 - 14 - 124)
+  c.title:SetJustifyH("LEFT"); c.title:SetWordWrap(true)
   c.sub = ns.Text(c, "GoldOracleFont_Muted"); c.sub:SetPoint("TOPLEFT", c.title, "BOTTOMLEFT", 0, -4)
   c.text = ns.Text(c, "GoldOracleFont_Body"); c.text:SetPoint("TOPLEFT", c.sub, "BOTTOMLEFT", 0, -8)
-  c.text:SetPoint("RIGHT", -14, 0); c.text:SetJustifyH("LEFT"); c.text:SetWordWrap(true); c.text:SetSpacing(2)
+  c.text:SetWidth(526 - 28); c.text:SetJustifyH("LEFT"); c.text:SetWordWrap(true); c.text:SetSpacing(2)
   c.link = ns.Button(c, "Copy link", 96, 26, nil, "Copy link", "Opens the link to copy into your browser.")
   c.link:SetPoint("TOPRIGHT", -12, -10)
   c.link:SetScript("OnClick", function(self) if self.url then ns.ShowLink(self.url, self.label) end end)
@@ -108,12 +161,12 @@ function ns.RefreshTodayPosts()
   local y = 0
   for i, p in ipairs(posts) do
     local c = card(i)
-    c:ClearAllPoints(); c:SetPoint("TOPLEFT", 0, -y); c:SetWidth(532)
+    c:ClearAllPoints(); c:SetPoint("TOPLEFT", 0, -y); c:SetWidth(526)
     c.title:SetText(p.title)
     c.sub:SetText(kindText(p) .. " · " .. date("%d %b %H:%M", p.t) .. " · " .. ago(p.t))
     local lines = {}
     if p.line then lines[#lines + 1] = C_MUTED .. "“" .. p.line .. "”|r" end
-    for _, it in ipairs(p.items) do lines[#lines + 1] = itemLine(it) end
+    for _, l in ipairs(groupLines(p.items)) do lines[#lines + 1] = l end
     c.text:SetText(table.concat(lines, "\n"))
     c.link.url, c.link.label = p.url, p.title
     if p.url then c.link:Show() else c.link:Hide() end
@@ -130,6 +183,7 @@ function ns.RefreshTodayPosts()
   win.body:SetHeight(math.max(40, y))
   win:SetHeight(math.min(560, math.max(160, y - win.top + 14)))   -- as tall as the posts need
   win.sc:SetVerticalScroll(0)
+  win:UpdateThumb()
 end
 
 function ns.ShowTodayPosts()
@@ -137,5 +191,7 @@ function ns.ShowTodayPosts()
   win:Show()
   if ns.FocusWindow then ns.FocusWindow(win) end
   ns.RefreshTodayPosts()
+  -- once more next frame: text sizes are only exact after the first draw
+  if C_Timer and C_Timer.After then C_Timer.After(0, function() if win:IsShown() then ns.RefreshTodayPosts() end end) end
 end
 function ns.TodayPostsWindow() return win end

@@ -189,6 +189,14 @@ do
     reason = "easier to get, more supply", src = "Herbalism changes coming", url = "https://example.invalid/herb", t = now - 2 * 3600 })
   table.insert(ns.db.signals, { id = 13510, name = "Flask of the Titans", kind = "craft", dir = 1, mag = 0.1, conf = 0.6,
     reason = "recipe now needs more Stonescale Oil", src = "2026-12-18 hotfix", t = now - 5 * 3600 })
+  for i, n in ipairs({ "Sungrass", "Blindweed", "Gromsblood", "Icecap", "Plaguebloom", "Mountain Silversage" }) do
+    table.insert(ns.db.signals, { id = 13465 + i, name = n, kind = "announce", dir = -1, mag = 0.1, conf = 0.5,
+      reason = "blue post: Herbalism: easier to get, more supply", src = "Herbalism changes coming", url = "https://example.invalid/herb", t = now - 2 * 3600 })
+  end
+  for i = 1, 5 do
+    table.insert(ns.db.signals, { id = 20000 + i, name = "Potion " .. i, kind = "drop", dir = 1, mag = 0.1, conf = 0.5,
+      reason = "source removed: supply falls", src = "WoW: Forever Hotfixes - December 17, 2026 (post 27) / 2026-12-17", t = now - 9 * 3600 })
+  end
   ns.ClearCache(); ns.RefreshUI(); SETTLE()
   local part
   for _, p in ipairs(GoldOracleFrame.footer.parts) do if p.hit and p.hit:IsShown() then part = p end end
