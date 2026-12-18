@@ -28,6 +28,12 @@ jobs:
         working-directory: tools
         run: |
           python -c "from PIL import Image, ImageDraw; im = Image.new('RGBA', (256, 256), (0, 0, 0, 0)); d = ImageDraw.Draw(im); d.ellipse((8, 8, 248, 248), fill=(248, 211, 107)); d.ellipse((40, 40, 216, 216), outline=(180, 130, 40), width=10); d.text((98, 78), 'G', fill=(120, 80, 20)); im.save('companion.ico', sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])"
+      - name: Build number (the app compares it with the release to offer updates)
+        working-directory: tools
+        shell: bash
+        run: |
+          echo "BUILD = \"${GITHUB_SHA}\"" > build_info.py
+          echo "${GITHUB_SHA}" > companion-build.txt
       - name: Build the exe
         working-directory: tools
         run: >
@@ -36,6 +42,7 @@ jobs:
           --add-data "config.example.ini;." --add-data "companion.ico;."
           --hidden-import fetch_auctions --hidden-import fetch_news --hidden-import history_import
           --hidden-import cloud_sync --hidden-import model --hidden-import common
+          --hidden-import updater --hidden-import build_info
           companion_app.py
       - name: Preview screenshot (printed into the log)
         shell: pwsh
@@ -70,4 +77,5 @@ jobs:
             gh release create companion --title "GoldOracle Companion" --notes "Windows app for the companion. Put GoldOracleCompanion.exe in the addon's tools folder and run it."
           }
           gh release upload companion tools/dist/GoldOracleCompanion.exe --clobber
+          gh release upload companion tools/companion-build.txt --clobber      # after the exe: never ahead of it
           gh release edit companion --latest      # friends land on the downloads, not the data files

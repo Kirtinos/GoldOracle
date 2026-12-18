@@ -69,6 +69,10 @@ Send your friends this (from **Releases → GoldOracle Companion**):
 3. That's all. Without a `config.ini` the app is in **Shared** mode: it downloads fresh prices, news and past prices every hour. If it can't find the WoW folder, click **WoW folder…** and pick it.
 4. In game, `/reload` to load new prices. Tick **Start with Windows** to keep it running.
 
+After that there's nothing to download again. Each hourly update the app also checks the
+release: a newer addon is installed by itself (your prices and saved data are never touched;
+`/reload` to use it), and a newer app shows an **Update app** button that swaps it in one click.
+
 ## CurseForge
 
 The CurseForge package is the addon only. `.pkgmeta` leaves out `tools/`, `tests/` and `.github/`, because CurseForge doesn't accept runnable files like `.bat` or `.exe` in addons. The companion stays a download from this repository's Releases.

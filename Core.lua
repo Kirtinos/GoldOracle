@@ -11,7 +11,7 @@ local DEFAULTS = {
     watchChat = true, watchSound = false },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.19.1"
+ns.VERSION = "0.20.0"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -556,7 +556,12 @@ f:SetScript("OnEvent", function(_, event, ...)
       ns.bagTimer = true
       C_Timer.After(5, function() ns.bagTimer = nil; ns.SnapshotChar("bags") end)
     end
-  elseif event == "BANKFRAME_OPENED" or event == "PLAYERBANKSLOTS_CHANGED" then ns.SnapshotChar("bank")
+  elseif event == "BANKFRAME_OPENED" then ns.SnapshotChar("bank")
+  elseif event == "PLAYERBANKSLOTS_CHANGED" then          -- fires per slot: read the bank once it settles
+    if not ns.bankTimer then
+      ns.bankTimer = true
+      C_Timer.After(2, function() ns.bankTimer = nil; ns.SnapshotChar("bank") end)
+    end
   elseif event == "PLAYER_LOGOUT" then ns.SnapshotChar("bags")
   elseif event == "BAG_UPDATE_COOLDOWN" then
     if ns.ModuleOn("cooldowns") and not ns.cdTimer then
@@ -564,7 +569,11 @@ f:SetScript("OnEvent", function(_, event, ...)
       C_Timer.After(2, function() ns.cdTimer = nil; ns.CheckItemCooldowns() end)
     end
   elseif event == "CHAT_MSG_LOOT" then ns.OnLoot(...); ns.LedgerOnLoot(...)
-  elseif event == "MAIL_INBOX_UPDATE" then ns.ScanMail()
+  elseif event == "MAIL_INBOX_UPDATE" then                -- fires in bursts while mail loads
+    if not ns.mailTimer then
+      ns.mailTimer = true
+      C_Timer.After(0.5, function() ns.mailTimer = nil; ns.ScanMail() end)
+    end
   elseif event == "PLAYER_DEAD" then ns.OnDeath(false)
   elseif event == "ZONE_CHANGED_NEW_AREA" then ns.OnZone()
   elseif event == "SKILL_LINES_CHANGED" then ns.PlayerProfile()

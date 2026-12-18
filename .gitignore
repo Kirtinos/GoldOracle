@@ -10,3 +10,5 @@ tools/build/
 tools/*.spec
 tools/companion.ico
 tools/preview.png
+tools/build_info.py
+tools/companion-build.txt

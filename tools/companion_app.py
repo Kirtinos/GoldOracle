@@ -25,6 +25,7 @@ from tkinter.scrolledtext import ScrolledText
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
+import updater  # noqa: E402
 
 APP = "GoldOracle Companion"
 INTERVAL_MIN = 60
@@ -84,6 +85,24 @@ def run_steps(q, again=False):
             sys.argv = saved
             writer.flush()
     q.put(("done", ok))
+
+
+# Updates ------------------------------------------------------------------------------------
+def check_updates(q, addon_dir, up=updater):
+    """Newer addon: installed straight away (prices untouched). Newer app: offered as a button.
+    Never stops the price update if GitHub can't be reached."""
+    try:
+        v = up.update_addon(addon_dir, log=lambda m: q.put(("log", m)))
+        if v:
+            q.put(("addon", v))
+    except Exception as e:
+        q.put(("log", f"Addon update check skipped ({e})"))
+    try:
+        url = up.app_update_url()
+        if url:
+            q.put(("app", url))
+    except Exception:
+        pass
 
 
 # Shared mode -------------------------------------------------------------------------------
@@ -274,6 +293,8 @@ class App:
             self._button(bar, "Settings", self.open_settings).pack(side="left", padx=(8, 0))
             self._button(bar, "Data folder", self.open_data).pack(side="left", padx=(8, 0))
             self._button(bar, "Past prices again", lambda: self.update_now(again=True)).pack(side="left", padx=(8, 0))
+        self.b_app = self._button(bar, "Update app", self.update_app, primary=True)    # shown when there's a new one
+        self.app_url = None
         self.startup = tk.BooleanVar(value=os.path.exists(startup_file()))
         tk.Checkbutton(bar, text="Start with Windows", variable=self.startup, command=self.toggle_startup,
                        bg=BG, fg=TEXT, selectcolor=CARD, activebackground=BG, activeforeground=TEXT,
@@ -321,10 +342,29 @@ class App:
         self.running = True
         self.b_now.configure(text="Updating…", state="disabled")
         self.write("Update started", "step")
-        if self.shared:
-            threading.Thread(target=run_shared, args=(self.q, self.addon_dir), daemon=True).start()
-        else:
-            threading.Thread(target=run_steps, args=(self.q, again), daemon=True).start()
+        addon_dir = self.addon_dir if self.shared else read_config().get("addon_dir")
+
+        def work():
+            check_updates(self.q, addon_dir)
+            if self.shared:
+                run_shared(self.q, self.addon_dir)
+            else:
+                run_steps(self.q, again)
+        threading.Thread(target=work, daemon=True).start()
+
+    def update_app(self):
+        if not self.app_url:
+            return
+        self.write("Downloading the new app… it restarts by itself.", "step")
+        self.b_app.configure(state="disabled", text="Updating…")
+
+        def go():
+            try:
+                updater.apply_app_update(self.app_url)
+                self.root.after(0, self.root.destroy)
+            except Exception as e:
+                self.q.put(("log", f"App update failed: {e}"))
+        threading.Thread(target=go, daemon=True).start()
 
     def choose_folder(self):
         p = filedialog.askdirectory(title="Pick your World of Warcraft folder (or the GoldOracle addon folder)")
@@ -412,6 +452,13 @@ class App:
                         self.write(val.rstrip())
                 elif kind == "step":
                     self.write(val, "step")
+                elif kind == "addon":
+                    self.write(f"GoldOracle addon updated to v{val}: /reload in game to use it.", "good")
+                elif kind == "app":
+                    if not self.app_url:
+                        self.app_url = val
+                        self.b_app.pack(side="left", padx=(8, 0))
+                        self.write("A new version of this app is out: click 'Update app'.", "good")
                 elif kind == "done":
                     self.running = False
                     self.last_ok, self.last_run = val, time.time()

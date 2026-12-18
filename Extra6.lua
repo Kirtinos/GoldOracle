@@ -73,6 +73,7 @@ end
 -- The game knows an item's name once it has loaded it: ask for the ones we don't know a few
 -- at a time in the background and keep them (ns.db.mnames), so search works for everything.
 local loader, win            -- win: the tab (made further down)
+local idsFor, idsCache, namesVersion, leftCount = nil, nil, 0, nil   -- see ns.MarketIds
 -- A real name, or nil: the game can answer "" for an item it hasn't loaded yet.
 local function real(n) if type(n) == "string" and n ~= "" then return n end end
 local function nameOf(id) return real(ns.ItemName(id)) end
@@ -83,21 +84,33 @@ local function knownName(id)
   if n then return n end
   local get = C_Item and C_Item.GetItemNameByID
   n = real(get and get(id)) or real(GetItemInfo and GetItemInfo(id))
-  if n then ns.db.mnames[id] = n end
+  if n then
+    ns.db.mnames[id] = n
+    namesVersion = namesVersion + 1
+    if leftCount and leftCount > 0 then leftCount = leftCount - 1 end
+  end
   return n
 end
 
+-- Every item id on the house, worked out once per market file (not on every refresh).
 function ns.MarketIds()
-  local m, ids, seen = ns.market, {}, {}
+  local m = ns.market
+  if idsCache and idsFor == m then return idsCache end
+  local ids, seen = {}, {}
   for id in pairs((m and m.all) or {}) do if not seen[id] then seen[id] = true; ids[#ids + 1] = id end end
   for id in pairs((m and m.wide) or {}) do if not seen[id] then seen[id] = true; ids[#ids + 1] = id end end
+  idsFor, idsCache, leftCount = m, ids, nil
   return ids
 end
 
+-- How many names are still missing: counted once, then kept up to date as names arrive.
 function ns.MarketNamesLeft()
-  local left = 0
-  for _, id in ipairs(ns.MarketIds()) do if not nameOf(id) then left = left + 1 end end
-  return left
+  if not leftCount or idsFor ~= ns.market then
+    local ids = ns.MarketIds()
+    leftCount = 0
+    for _, id in ipairs(ids) do if not nameOf(id) then leftCount = leftCount + 1 end end
+  end
+  return leftCount
 end
 
 -- Ask the game for one item's name; when it arrives, keep it and update the list (once a second).
@@ -106,10 +119,14 @@ local function got(id, n)
   n = real(n)
   ns.db.mnames = ns.db.mnames or {}
   if not n then return end
+  if not ns.db.mnames[id] and not nameOf(id) then
+    namesVersion = namesVersion + 1
+    if leftCount and leftCount > 0 then leftCount = leftCount - 1 end
+  end
   ns.db.mnames[id] = n
   if not pending and C_Timer then
     pending = true
-    C_Timer.After(1, function() pending = false; if ns.RefreshMarketUI then ns.RefreshMarketUI(true) end end)
+    C_Timer.After(2, function() pending = false; if ns.RefreshMarketUI then ns.RefreshMarketUI(true) end end)
   end
 end
 local asked = {}
@@ -188,15 +205,24 @@ local COLS = {
   { key = "days", label = "History", w = 90, justify = "RIGHT" }, { key = "mine", label = "", w = 80 },
 }
 
+local lower = {}            -- id -> lower-case name, for searching
+local sorted = { key = nil, items = nil }
 local function rows()
   local m, c = ns.market or {}, ns.C
   local all = m.all or {}
   local q = search and search:GetText() or ""
   q = q:lower():gsub("^%s+", ""):gsub("%s+$", "")
+  -- names only change the order when sorting or searching by name; prices only change with
+  -- a new market file: reuse the sorted list until one of those changes
+  local byName = (sortKey == "name" or q ~= "")
+  local key = table.concat({ tostring(m), sortKey, q, byName and namesVersion or 0 }, "|")
+  if sorted.key == key then return sorted.out(), #sorted.items end
   local items = {}
   for _, id in ipairs(ns.MarketIds()) do
     local name = nameOf(id)
-    if q == "" or (name and name:lower():find(q, 1, true)) then
+    local ln = name and lower[id]
+    if name and not ln then ln = name:lower(); lower[id] = ln end
+    if q == "" or (ln and ln:find(q, 1, true)) then
       local a = all[id] or {}
       items[#items + 1] = { id = id, name = name, price = a[1], listed = a[2], sold = a[3] }
     end
@@ -213,9 +239,12 @@ local function rows()
   elseif sortKey == "price" then table.sort(items, by("price", true))
   elseif sortKey == "listed" then table.sort(items, by("listed", true))
   else table.sort(items, by("sold", true)) end
+  sorted.key, sorted.items = key, items
+  sorted.out = function()
   local out = {}
   for i = 1, min(SHOW, #items) do
     local it = items[i]
+    it.name = it.name or nameOf(it.id)
     if not it.name then it.name = knownName(it.id); if not it.name then ns.AskName(it.id) end end   -- shown: ask now
     local tracked = ns.db.watch[it.id] or (m.items and m.items[it.id])
     out[i] = { key = it.id, itemID = it.id, title = it.name, cols = {
@@ -227,7 +256,9 @@ local function rows()
       mine = tracked and (c.accent .. "tracked|r") or "",
     } }
   end
-  return out, #items
+  return out
+  end
+  return sorted.out(), #items
 end
 
 local function showDetail()
