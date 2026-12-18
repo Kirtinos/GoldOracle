@@ -13,7 +13,22 @@ local FLOOR_SLACK = 0.85
 
 -- Break-even price for a crafter who buys the materials: material cost per item,
 -- plus the 5% auction cut. Returns price, short explanation; nil if a price is missing.
+-- Things that drop, are skinned, mined, picked or disenchanted: anyone can get them without
+-- crafting, so what it costs to craft them says nothing about how low they can go.
+local GATHERED = { herb = true, ore = true, leather = true, cloth = true, ench = true, elemental = true }
+local function gathered(id)
+  if ns.Recipes and ns.Recipes[id] then return false end        -- known crafted-only (Cured Rugged Hide)
+  local info = ns.Items and ns.Items[id]
+  if info and GATHERED[info.cat] then return true end
+  for _, f in ipairs(ns.Farms or {}) do
+    if f.yields and f.yields[id] then return true end
+  end
+  return false
+end
+ns.IsGathered = gathered
+
 function ns.CraftFloor(id)
+  if gathered(id) then return nil end
   local reagents, outQ
   for _, c in pairs(ns.db.chars or {}) do
     for _, r in pairs(c.crafts or {}) do

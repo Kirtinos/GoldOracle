@@ -979,6 +979,15 @@ do
   ns.ClearCache()
   print("named item already falling: ok (" .. string.format("%+.0f%%", p.pct * 100) .. ")")
 end
+-- no crafting floor for things you can loot or gather (Rugged Leather), even with a recipe for it
+do
+  ns.CharData().crafts[999002] = { out = 8170, reagents = { [4304] = 5 }, qMin = 1 }
+  ns.db.prices[4304] = ns.db.prices[4304] or { { ns.Now() - 60, 20000 } }
+  assert(ns.CraftFloor(8170) == nil, "Rugged Leather is skinned: no floor")
+  ns.CharData().crafts[999002] = nil
+  assert(not ns.IsGathered(13512), "flasks are crafted")
+  print("gathered items floor check: ok")
+end
 -- a post about a reagent moves what's made from it, by its share of the material cost
 do
   local keepSig, keep = ns.db.signals, {}
