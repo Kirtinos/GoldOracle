@@ -139,7 +139,7 @@ def collect(api, cfg, db, now=None):
             print(f"  house {names.get(house, house)}: {n} listings, ~{sold} units sold since last run")
             d = fa.SALES_DEBUG
             print(f"    sales check: gap {d.get('gap')} s, last run's listings {d.get('prev')}, still there {d.get('kept')}, "
-                  f"gone by time left {d.get('vanished')}, stacks shrunk {d.get('shrunk')}, "
+                  f"gone by time left {d.get('vanished')}, reposted {d.get('reposted', 0)}, stacks shrunk {d.get('shrunk')}, "
                   f"items compared by amount {d.get('by_amount')} ({d.get('by_amount_units')} units), "
                   f"time left now {d.get('tl_now')}")
     leads = fa.record_leads(api, cfg, db, now, everything)

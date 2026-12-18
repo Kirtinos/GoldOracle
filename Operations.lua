@@ -254,7 +254,15 @@ local function evaluate(id, rows)
   if perDay and perDay < 1 then return false end
   if perDay then
     local maxQ = max(1, floor(perDay * 3))
-    if q > maxQ then cost = cost * maxQ / q; q = maxQ end
+    if q > maxQ then                     -- only the cheapest maxQ, priced listing by listing
+      local left, c2, top = maxQ, 0, 0
+      for _, r in ipairs(rows) do
+        if left <= 0 or r.p > limit then break end
+        local take = min(left, r.q)
+        c2, left, top = c2 + take * r.p, left - take, r.p
+      end
+      cost, q, maxU = c2, maxQ, top
+    end
   end
   local days = perDay and q / (perDay * 0.5) or nil
 

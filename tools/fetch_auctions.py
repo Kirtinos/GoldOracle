@@ -461,9 +461,14 @@ def record_house(db, house, listings, ts, keep_ids):
     for v in cur.values():
         dbg["tl_now"][v[3] or "?"] = dbg["tl_now"].get(v[3] or "?", 0) + 1
     if gap is not None and gap < SALES_GAP:
-        prev_by_item = {}
+        prev_by_item, prev_ids = {}, set()
         for aid, iid, qty, unit, tl in db.execute("SELECT aid, item, qty, unit, tl FROM prev WHERE house=?", (house,)):
             prev_by_item.setdefault(iid, []).append((aid, qty, unit, tl))
+            prev_ids.add(aid)
+        new_by_item = {}                 # listings that weren't there last time, per item
+        for aid, v in cur.items():
+            if aid not in prev_ids:
+                new_by_item.setdefault(v[0], {})[aid] = v
         for iid, rows in prev_by_item.items():
             kept = sum(1 for r in rows if r[0] in cur)
             dbg["prev"] += len(rows); dbg["kept"] += kept
@@ -479,16 +484,42 @@ def record_house(db, house, listings, ts, keep_ids):
                     before[unit] = before.get(unit, 0) + qty
                 for q, unit in per_item.get(iid, []):
                     after[unit] = after.get(unit, 0) + q
-                for unit, q in before.items():
-                    d = q - after.get(unit, 0)
+                # what left each price, less what turned up a little cheaper (up to 15% under):
+                # that's the same stack reposted to undercut, not a sale
+                extra = {u: after[u] - before.get(u, 0) for u in after if after[u] > before.get(u, 0)}
+                for unit in sorted(before, reverse=True):
+                    d = before[unit] - after.get(unit, 0)
+                    for u2 in sorted(extra, reverse=True):
+                        if d <= 0:
+                            break
+                        if unit * 0.85 <= u2 < unit and extra[u2] > 0:
+                            m = min(d, extra[u2])
+                            d -= m; extra[u2] -= m
+                            dbg["reposted"] = dbg.get("reposted", 0) + m
                     if d > 0:
                         s = sold.setdefault(iid, [0, 0]); s[0] += d; s[1] += d * unit
                         dbg["by_amount_units"] += d
                 continue
+            # Reposts aren't sales: someone cancels and lists the same stack again (often a bit
+            # cheaper). A vanished listing that a NEW listing of the same amount at about the
+            # same price (within 15%) replaces is counted as moved, not sold.
+            fresh = {}
+            for q2, u2 in [(v[1], v[2]) for a2, v in new_by_item.get(iid, {}).items()]:
+                fresh.setdefault(q2, []).append(u2)
             for aid, qty, unit, tl in rows:
                 now = cur.get(aid)
                 if now is None:
                     if tl in left_ok:
+                        same = fresh.get(qty)
+                        hit = None
+                        for k, u2 in enumerate(same or []):
+                            if abs(u2 - unit) <= unit * 0.15:
+                                hit = k
+                                break
+                        if hit is not None:
+                            same.pop(hit)
+                            dbg["reposted"] = dbg.get("reposted", 0) + 1
+                            continue
                         s = sold.setdefault(iid, [0, 0]); s[0] += qty; s[1] += qty * unit
                 elif now[1] < qty:
                     dbg["shrunk"] += 1

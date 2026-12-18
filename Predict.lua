@@ -58,6 +58,13 @@ function ns.ItemName(id)
   if ns.Items[id] then return ns.Items[id].name end
   if ns.db and ns.db.names and ns.db.names[id] then return ns.db.names[id] end
   if ns.db and ns.db.mnames and ns.db.mnames[id] and ns.db.mnames[id] ~= "" then return ns.db.mnames[id] end   -- Market tab's names
+  -- the game's own cache (anything you've seen): kept, so lists never show a blank name
+  local get = C_Item and C_Item.GetItemNameByID
+  local n = get and type(id) == "number" and get(id)
+  if type(n) == "string" and n ~= "" then
+    if ns.db then ns.db.mnames = ns.db.mnames or {}; ns.db.mnames[id] = n end
+    return n
+  end
   return nil
 end
 
