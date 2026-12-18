@@ -1060,6 +1060,25 @@ do
   ns.loggingOut, GetMoney = nil, gm
   print("ledger per character check: ok")
 end
+-- item listings (not commodities): two identical auctions come as one row, quantity 2, and the
+-- price is per item; a vendor snipe isn't found when the vendor pays less than that
+do
+  local keepAH = C_AuctionHouse
+  C_AuctionHouse = setmetatable({
+    GetNumItemSearchResults = function() return 1 end,
+    GetItemSearchResultInfo = function() return { buyoutAmount = 6295, quantity = 2, auctionID = 77 } end,
+  }, { __index = keepAH })
+  local keepVP = ns.VendorPrice
+  ns.VendorPrice = function(id) if id == 15761 then return 6250 end return keepVP and keepVP(id) end
+  ns.OperationsBeginScan("Snipe pass"); ns.scanning = true
+  ns.OnItemResults({ itemID = 15761 })
+  ns.scanning = false
+  for _, d in ipairs(ns.SortDeals(false)) do assert(d.id ~= 15761, "62s 95c each is no vendor deal at 62s 50c") end
+  local rows = ns.depth and ns.depth[15761] and ns.depth[15761].rows
+  assert(rows and rows[1].p == 6295 and rows[1].q == 2, "per item price, two of them")
+  C_AuctionHouse, ns.VendorPrice = keepAH, keepVP
+  print("item listing price check: ok")
+end
 -- buying: only at the price shown, or not at all
 do
   local printed = {}

@@ -43,7 +43,8 @@ function ns.OnBuyResults(id, isCommodity)
     else
       for _, r in ipairs(d.rows) do
         if not r.mine and r.p <= b.maxUnit and (r.total or r.p) <= cap then
-          b.aid, b.total, b.qty = r.aid, r.total or r.p, r.q
+          -- one purchase buys one of them, at exactly this price (press again for the next)
+          b.aid, b.total, b.qty = r.aid, r.total or r.p, r.each and 1 or r.q
           break
         end
       end

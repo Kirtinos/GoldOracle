@@ -94,10 +94,13 @@ function ns.OnItemResults(itemKey)
     if r and r.buyoutAmount then
       local mine = r.containsOwnerItem or r.containsAccountItem
       local q = r.quantity or 1
-      rows[#rows + 1] = { p = r.buyoutAmount / q, q = q, aid = r.auctionID, mine = mine, total = r.buyoutAmount }
+      -- For items that aren't commodities the game groups identical auctions into one row:
+      -- quantity is how many there are, buyoutAmount is the price of ONE, and a purchase
+      -- buys one. (Dividing by the quantity showed 2 x 62s 95c as "31s each".)
+      rows[#rows + 1] = { p = r.buyoutAmount, q = q, aid = r.auctionID, mine = mine, total = r.buyoutAmount, each = true }
       listed = listed + q
       if not mine and (not best or r.buyoutAmount < best) then best = r.buyoutAmount end
-      if not mine and ns.OperationsOnListing then ns.OperationsOnListing(itemKey.itemID, r.buyoutAmount / q, q) end
+      if not mine and ns.OperationsOnListing then ns.OperationsOnListing(itemKey.itemID, r.buyoutAmount, q) end
     end
   end
   if best then ns.RecordPrice(itemKey.itemID, best, nil, listed) end
