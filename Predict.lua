@@ -126,7 +126,7 @@ local function ownSigma(h, days)
   m = m / #logs
   local var = 0
   for _, v in ipairs(logs) do var = var + (v - m) ^ 2 end
-  return math.min(0.8, math.sqrt(var / (#logs - 1)) * math.sqrt(days))
+  return math.min(0.4, math.sqrt(var / (#logs - 1)) * math.sqrt(days))
 end
 
 local function predict(id, horizon)

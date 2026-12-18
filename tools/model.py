@@ -112,6 +112,26 @@ def backtest(y, params, horizon=HORIZONS["h7"], every=4):
     return 1 - err_m / err_n, hits / tests, tests
 
 
+def horizon_errors(y, params, every=2):
+    """How far off the model really was at each horizon, from rolling-origin forecasts on
+    the item's own history: {key: typical log error}. Robust (median-based), so one sudden
+    shock doesn't widen every range. One-step noise scaled by sqrt(h) overstates it a lot:
+    the cheapest listing jitters hour to hour, but that jitter doesn't add up over a week."""
+    seasonal = params["seasonal"]
+    min_origin = 2 * SEASON + 4 if seasonal else 12
+    out = {}
+    for key, h in HORIZONS.items():
+        errs = []
+        for origin in range(min_origin, len(y) - h + 1, every):
+            state, _, _ = _filter(y, params["alpha"], params["beta"], params["gamma"], seasonal, upto=origin)
+            errs.append(abs(y[origin - 1 + h] - _forecast(state, h)))
+        if len(errs) >= 6:
+            errs.sort()
+            med = errs[len(errs) // 2]
+            out[key] = med * 1.4826          # median absolute error -> standard deviation
+    return out
+
+
 def model_item(rows):
     """rows: [(ts, market price)] for one item and house. Returns a dict for export, or None."""
     first, y = bucket_series(rows)
@@ -121,10 +141,14 @@ def model_item(rows):
     if not p:
         return None
     out = {}
+    real = horizon_errors(y, p)
     for key, h in HORIZONS.items():
         change = _forecast(p["state"], h) - y[-1]            # log change from now
         out[key] = round(change, 4)
-        out["s" + key[1:]] = round(min(1.5, p["sigma"] * math.sqrt(h)), 4)
+        # the range: the model's measured error at that horizon; without enough history to
+        # measure it, the one-step error grown more slowly than sqrt(h), and capped
+        guess = min(0.35, p["sigma"] * h ** 0.25)
+        out["s" + key[1:]] = round(min(0.6, max(0.02, real.get(key, guess))), 4)
     skill, hit, n = backtest(y, p)
     if skill is not None:
         out["skill"], out["hit"], out["bt"] = round(skill, 3), round(hit, 3), n
