@@ -137,6 +137,8 @@ local function DayChart(parent)
   return c
 end
 
+ns.DayChart = DayChart     -- the Market tab uses it too
+
 -- Rows -----------------------------------------------------------------------------
 local function itemsFor(key)
   local c, items = ns.C, {}

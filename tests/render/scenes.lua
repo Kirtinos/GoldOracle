@@ -178,6 +178,44 @@ ns.OpenFlip("mine")
 ns.FlipSelect(1)
 DUMP(OUT .. "/flip-mine" .. suffix .. ".json", { GoldOracleFlip })
 GoldOracleFlip:Hide()
+-- Market tab: the whole house
+do
+  local function b36(n) local d, o = "0123456789abcdefghijklmnopqrstuvwxyz", "" repeat local r = n % 36; o = d:sub(r + 1, r + 1) .. o; n = math.floor(n / 36) until n == 0 return o end
+  local grid = {}
+  for k = 16, 1, -1 do grid[#grid + 1] = now - 14 * DAY - k * DAY end
+  for k = 72, 1, -1 do grid[#grid + 1] = now - 2 * DAY - k * 4 * 3600 end
+  for k = 47, 0, -1 do grid[#grid + 1] = now - k * 3600 end
+  local wide, all, day = {}, {}, {}
+  local ids = { 13468, 13463, 13464, 13465, 13466, 13467, 8831, 8836, 8838, 8839, 8845, 8846, 3820, 2589, 2592, 4306, 4338, 14047, 12359, 12360 }
+  for n, id in ipairs(ids) do
+    local p = 2000 + n * 3100 + (id == 13468 and 150000 or 0)
+    local ps, qs, prev = {}, {}, p
+    for k = 1, #grid do
+      local wave = 1 + 0.08 * math.sin(k / 9 + n) + (k > #grid - 30 and id == 13468 and -0.004 * (k - #grid + 30) or 0)
+      local v = math.floor(p * wave)
+      local d = math.floor((v / prev - 1) * 2000 + 0.5)
+      ps[k] = (k == 1) and b36(v) or (d == 0 and "=" or ((d > 0 and "+" or "-") .. b36(math.abs(d))))
+      prev = math.floor(prev * (1 + d / 2000) + 0.5)
+      qs[k] = b36(200 + math.floor(120 * math.abs(math.sin(k / 5 + n))))
+    end
+    wide[id] = table.concat(ps, ";") .. "|" .. table.concat(qs, ";")
+    all[id] = { prev, 300 + n * 17, (n * 37) % 260 }
+    local hp, hq, hs = {}, {}, {}
+    for h = 0, 23 do
+      hp[#hp + 1] = tostring(1000 + math.floor(90 * math.sin((h - 9) / 24 * 2 * math.pi)))
+      hq[#hq + 1] = tostring(1000 - math.floor(150 * math.sin((h - 9) / 24 * 2 * math.pi)))
+      hs[#hs + 1] = tostring((h >= 17 and h <= 21) and 14 or 3)
+    end
+    day[id] = table.concat(hp, ",") .. "|" .. table.concat(hq, ",") .. "|" .. table.concat(hs, ",") .. "|9"
+  end
+  ns.market.wideTs, ns.market.wide, ns.market.wideDay, ns.market.all, ns.market.allTs = grid, wide, day, all, now - 900
+  ns.ShowPane("market"); SETTLE()
+  ns.MarketSelect(1); SETTLE(); ns.MarketSelect(1); SETTLE()
+  DUMP(OUT .. "/market" .. suffix .. ".json", { GoldOracleMarket })
+  ns.MarketSearch("lotus"); ns.MarketSelect(1); SETTLE()
+  DUMP(OUT .. "/market-search" .. suffix .. ".json", { GoldOracleMarket })
+  GoldOracleMarket:Hide()
+end
 ns.ShowPane("forecast"); ns.RefreshUI()
 DUMP(OUT .. "/forecast-hours" .. suffix .. ".json", { GoldOracleFrame })
 -- footer: hover "new posts today", then the window that stays

@@ -37,6 +37,8 @@ assert cp.build(hist, snapshot(NOW, 8100, 4), out, ROOT, "eu", "Horde", "pvp")
 md = open(os.path.join(out, "MarketData.lua"), encoding="utf-8").read()
 assert "[13463] = {f={min=8100" in md, md[:600]           # a tracked item (Dreamfoil) with history
 assert "[3825]={900,5,6}" in md, md[-300:]                # every item: price, listed, sold in 24 h
+assert "wideTs = {" in md and '[3825]="' in md, "the whole house (Market tab) is in the shared file"
+assert '[13463]="' in md[md.index("wide = {"):], "tracked items too"
 assert os.path.exists(os.path.join(out, "PastPrices.lua"))
 assert os.path.exists(os.path.join(out, "NewsData.lua"))
 print("shared data test: ok")

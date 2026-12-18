@@ -76,7 +76,7 @@ def read_snapshot(zip_bytes):
         return json.loads(gzip.decompress(z.read(name)).decode("utf-8"))
 
 
-def store(db, snap, keep_ids):
+def store(db, snap, keep_ids, wide=True):
     """Add one snapshot. Prices are kept for the items you care about and any that sold;
     sales for every item (they pick the biggest sellers)."""
     ts = int(snap["ts"])
@@ -96,6 +96,15 @@ def store(db, snap, keep_ids):
         fa.store_latest(db, h, rows, ts)
     facs = snap.get("facs") or ([snap["fac"]] if snap.get("fac") else [])
     neus = snap.get("neus") or ([snap["neu"]] if snap.get("neu") else [])
+    # the whole of your faction house, thinned (Market tab)
+    sold_by = {}
+    for h, i, q, _ in snap.get("sold", []):
+        sold_by.setdefault(h, {})[i] = sold_by.get(h, {}).get(i, 0) + (q or 0)
+    for h in (facs if wide else []):
+        rows = by_house.get(h) or by_house.get(str(h)) or []
+        if rows:
+            fa.store_wide(db, h, rows, ts, sold_by.get(h, {}))
+            fa.thin_wide(db, ts)
     for house in facs + neus:
         db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"last_{house}", str(ts)))
     db.execute("INSERT OR REPLACE INTO meta VALUES ('cloud_houses', ?)", (json.dumps(

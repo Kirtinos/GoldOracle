@@ -457,6 +457,21 @@ The Forecast details also get an "hours" row, and `/go hours <item>` prints the 
 
 The companion needs about 4 days of hourly data, with most hours seen, before an item gets a day profile. It looks back up to 21 days. Without the companion, your own scans can teach it too, if you price-check at different hours over a few days.
 
+## Market tab (the whole auction house)
+
+Every item on your auction house, not just the ones you track. Search by name, sort by most
+sold, price or amount listed, and pick an item to see:
+
+- 30 days of its price, with how many were listed (hourly for the last 2 days, every 4 hours
+  to 2 weeks, then daily, which keeps the data small)
+- how many sold in the last 24 hours
+- its day: the cheapest and dearest hours, in your time, with the hours it sells most
+
+"Track it" adds the item to your tracked list, for forecasts and alerts in the Forecast tab.
+The first time you open the tab, GoldOracle loads the names of items the game hasn't shown you
+yet in the background (the footer counts them down). History builds up from the day you
+update: an item shows 30 days once the companion has seen it for 30 days.
+
 ## Item tooltips (v0.19.1)
 
 Every item with a price gets three short lines:

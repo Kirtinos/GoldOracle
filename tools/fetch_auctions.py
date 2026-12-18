@@ -61,6 +61,7 @@ def sales_cover(db, house, now, span=86400):
     rows = db.execute("SELECT ts, gap FROM sales_cover WHERE house=? AND ts>=?", (house, now - span)).fetchall()
     return sum(min(g, t - (now - span)) for t, g in rows)
 KEEP_DAYS = 30                          # the model needs a few weeks of history
+OWN_HOUSE = {}                          # your faction house: the Market tab covers it whole
 TOP_EXTRA = 200                         # also export the 200 biggest sellers by gold
 
 
@@ -259,6 +260,144 @@ def open_db():
     return db
 
 
+# ---------------------------------------------------------------- whole house (Market tab)
+# Every item on your own house, thinned so it stays small: hourly for 2 days, one point per
+# 4 hours to 2 weeks, one a day to 30 days. Plus each item's day (which hours are cheap or
+# dear, when it sells), learned as running averages so no hourly history is needed for it.
+WIDE_HOURLY = 2 * 86400
+WIDE_4H = 14 * 86400
+WIDE_DAYS = 30 * 86400
+
+
+def wide_tables(db):
+    db.execute("CREATE TABLE IF NOT EXISTS wide (house TEXT, item INTEGER, ts INTEGER, minp INTEGER, qty INTEGER, "
+               "PRIMARY KEY (house, item, ts)) WITHOUT ROWID")
+    db.execute("CREATE TABLE IF NOT EXISTS hprof (house TEXT, item INTEGER, v TEXT, PRIMARY KEY (house, item)) WITHOUT ROWID")
+
+
+def store_wide(db, house, rows, ts, sold=None):
+    """rows: (item, min, qty) for every item listed now; sold: {item: units sold since last}."""
+    wide_tables(db)
+    ts = int(ts)
+    db.executemany("INSERT OR REPLACE INTO wide VALUES (?,?,?,?,?)",
+                   [(house, int(i), ts, int(p), int(q or 0)) for i, p, q in rows if p and p > 0])
+    sold = sold or {}
+    h = (ts // 3600) % 24
+    old = dict(db.execute("SELECT item, v FROM hprof WHERE house=?", (house,)).fetchall())
+    out = []
+    A, B = 1 / 48, 0.25          # base: ~2 days; each hour of the day: ~4 days (it's seen once a day)
+    for i, p, q in rows:
+        if not p or p <= 0:
+            continue
+        e = json.loads(old[i]) if i in old else None
+        if not e:
+            e = {"b": p, "bq": max(1, q or 1), "hp": [None] * 24, "hq": [None] * 24, "hs": [0.0] * 24, "n": [0] * 24}
+        e["b"] = e["b"] * (1 - A) + p * A
+        e["bq"] = e["bq"] * (1 - A) + max(1, q or 1) * A
+        rp, rq = p / e["b"], max(1, q or 1) / e["bq"]
+        e["hp"][h] = rp if e["hp"][h] is None else e["hp"][h] * (1 - B) + rp * B
+        e["hq"][h] = rq if e["hq"][h] is None else e["hq"][h] * (1 - B) + rq * B
+        e["hs"][h] = e["hs"][h] * (1 - B) + sold.get(i, 0) * B
+        e["n"][h] = min(99, e["n"][h] + 1)
+        out.append((house, int(i), json.dumps(e, separators=(",", ":"))))
+    db.executemany("INSERT OR REPLACE INTO hprof VALUES (?,?,?)", out)
+
+
+def thin_wide(db, now):
+    """Keep the newest point of each 4-hour (then daily) stretch, drop what's older than 30 days."""
+    wide_tables(db)
+    now = int(now)
+    db.execute("DELETE FROM wide WHERE ts < ?", (now - WIDE_DAYS,))
+    for lo, hi, step in ((now - WIDE_4H, now - WIDE_HOURLY, 4 * 3600), (now - WIDE_DAYS, now - WIDE_4H, 86400)):
+        db.execute("""DELETE FROM wide WHERE ts >= ? AND ts < ? AND (house, item, ts) NOT IN (
+                        SELECT house, item, MAX(ts) FROM wide WHERE ts >= ? AND ts < ? GROUP BY house, item, ts / ?)""",
+                   (lo, hi, lo, hi, step))
+
+
+B36 = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+
+def b36(n):
+    n = int(n)
+    if n <= 0:
+        return "0"
+    out = ""
+    while n:
+        n, r = divmod(n, 36)
+        out = B36[r] + out
+    return out
+
+
+def round_sig(v, sig):
+    """Keep `sig` significant digits: prices to 4 digits (0.05%), amounts to 2 (smaller file)."""
+    v = int(v)
+    if v < 10 ** sig:
+        return v
+    k = 10 ** (len(str(v)) - sig)
+    return (v + k // 2) // k * k
+
+
+def wide_block(db, house, now):
+    """Lua lines for every item's thinned history, packed one string per item, on one shared
+    time grid: "price;+3;;price|qty;qty;;qty" in base 36, empty = not listed then, "=" = same
+    as the point before, "+x"/"-x" = changed by x/2000. The addon unpacks an item only when you open it."""
+    wide_tables(db)
+    grid = [t for (t,) in db.execute("SELECT DISTINCT ts FROM wide WHERE house=? AND ts>=? ORDER BY ts",
+                                     (house, now - WIDE_DAYS))]
+    if not grid:
+        return []
+    pos = {t: k for k, t in enumerate(grid)}
+    per = {}
+    for i, t, p, q in db.execute("SELECT item, ts, minp, qty FROM wide WHERE house=? AND ts>=?", (house, now - WIDE_DAYS)):
+        per.setdefault(i, {})[pos[t]] = (p, q)
+
+    def pack(vals, rel):
+        """rel: write a change from the point before as "+x"/"-x" in steps of 1/2000 (prices
+        move a little at a time, so that's 1-2 characters instead of 4); the addon rebuilds
+        each value from the one it rebuilt before, so small rounding never adds up."""
+        out, prev = [], None
+        for v in vals:
+            if v is None:
+                out.append(""); prev = None
+            elif prev is not None and v == prev:
+                out.append("=")
+            elif rel and prev:
+                d = round((v / prev - 1) * 2000)
+                if d != 0 and abs(d) < 1296:
+                    out.append(("+" if d > 0 else "-") + b36(abs(d)))
+                    prev = int(prev * (1 + d / 2000) + 0.5)
+                else:
+                    out.append(b36(v)); prev = v
+            else:
+                out.append(b36(v)); prev = v
+        while out and out[-1] == "":
+            out.pop()
+        return ";".join(out)
+
+    lines = ["  wideTs = {" + ",".join(str(t) for t in grid) + "},", "  wide = {"]
+    for i in sorted(per):
+        pts = per[i]
+        if len(pts) < 2:
+            continue
+        ps = pack([pts[k][0] if k in pts else None for k in range(len(grid))], True)
+        qs = pack([round_sig(pts[k][1], 2) if k in pts else None for k in range(len(grid))], False)
+        lines.append(f'    [{i}]="{ps}|{qs}",')
+    lines.append("  },")
+    # each item's day: hp, hq (x1000), hs (sold per day that hour), days seen
+    lines.append("  wideDay = {")
+    for i, v in db.execute("SELECT item, v FROM hprof WHERE house=?", (house,)):
+        e = json.loads(v)
+        days = min(e["n"])
+        if days < 4 or any(x is None for x in e["hp"]):
+            continue
+        hp = ",".join(str(int(round(x * 1000))) for x in e["hp"])
+        hq = ",".join(str(int(round((x or 1) * 1000))) for x in e["hq"])
+        hs = ",".join(f"{x:.1f}".rstrip("0").rstrip(".") for x in e["hs"])
+        lines.append(f'    [{i}]="{hp}|{hq}|{hs}|{days}",')
+    lines.append("  },")
+    return lines
+
+
 def store_latest(db, house, rows, ts):
     """The newest snapshot of every item on a house (cheapest price, amount listed): for the
     tooltip's price on items GoldOracle doesn't track. rows: (item, min, qty)."""
@@ -338,7 +477,11 @@ def record_house(db, house, listings, ts, keep_ids):
     db.executemany("INSERT INTO snap VALUES (?,?,?,?,?,?,?)", [
         (ts, house, iid, min(p for _, p in rows), market_price(rows), sum(q for q, _ in rows), len(rows))
         for iid, rows in per_item.items() if iid in keep_ids or iid in sold])
-    store_latest(db, house, [(iid, min(p for _, p in rows), sum(q for q, _ in rows)) for iid, rows in per_item.items()], ts)
+    allrows = [(iid, min(p for _, p in rows), sum(q for q, _ in rows)) for iid, rows in per_item.items()]
+    store_latest(db, house, allrows, ts)
+    if house == str(OWN_HOUSE.get("id")):
+        store_wide(db, house, allrows, ts, {i: v[0] for i, v in sold.items()})
+        thin_wide(db, ts)
     db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"last_{house}", str(ts)))
     cutoff = ts - KEEP_DAYS * 86400
     db.execute("DELETE FROM snap WHERE ts < ?", (cutoff,))
@@ -594,6 +737,7 @@ def export(db, cfg, fac, neu, names, now, leads=()):
         if chunk:
             lines.append("    " + ",".join(chunk) + ",")
         lines.append("  },")
+    lines.extend(wide_block(db, fac, now))
     if skills:
         n = sum(x[2] for x in skills)
         sk = sum(x[0] * x[2] for x in skills) / n
@@ -635,6 +779,7 @@ def run_once(api, cfg, verbose):
         finish(db, cfg, fac, neu, names, now, leads)
         return
     rs, fac, neu, names = discover(api, cfg, verbose)
+    OWN_HOUSE["id"] = str(fac)
     for house, label in ((fac, "faction"), (neu, "neutral")):
         if not house:
             continue

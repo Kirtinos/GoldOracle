@@ -949,6 +949,37 @@ do
   assert(before < 0, "Black Lotus forecast to fall")
   print("watched posts check: ok")
 end
+-- Market tab: the whole house, unpacked only when opened
+do
+  local keepMarket = ns.market
+  local now = ns.Now()
+  local p0 = 150000
+  local function b36(n) local d, o = "0123456789abcdefghijklmnopqrstuvwxyz", "" repeat local r = n % 36; o = d:sub(r + 1, r + 1) .. o; n = math.floor(n / 36) until n == 0 return o end
+  ns.market = { generated = now, items = keepMarket and keepMarket.items or {}, allTs = now - 600,
+    all = { [13468] = { 140000, 12, 3 }, [2589] = { 20, 500, 40 }, [99001] = { 5000, 1 } },
+    wideTs = { now - 3 * 86400, now - 2 * 86400, now - 3600, now },
+    wide = { [13468] = b36(p0) .. ";+14;=;-a|" .. b36(20) .. ";=;;" .. b36(12) },
+    wideDay = { [13468] = "1000,1000,1000,880,880,1000,1000,1000,1000,1000,1000,1000,1000,1000,1000,1000,1000,1000,1120,1120,1000,1000,1000,1000|"
+      .. string.rep("1000,", 23) .. "1000|" .. string.rep("1,", 18) .. "9,9,9,1,1,1|6" } }
+  local h = ns.WideHistory(13468)
+  assert(#h == 4, "four points, got " .. #h)
+  assert(h[1][2] == p0 and h[2][2] == math.floor(p0 * (1 + 40 / 2000) + 0.5) and h[3][2] == h[2][2], "prices rebuilt from changes")
+  assert(h[4][2] == math.floor(h[3][2] * (1 - 10 / 2000) + 0.5), "a fall")
+  assert(h[1][3] == 20 and h[2][3] == 20 and h[3][3] == nil and h[4][3] == 12, "listed amounts")
+  assert(ns.WideHistory(13468) == h, "kept after the first unpack")
+  local prof = ns.WideDay(13468)
+  local bh = ns.BestHours(prof)
+  assert(bh.buy == 3 or bh.buy == 4, "cheapest hour from the companion's day")
+  ns.ToggleMarket()
+  ns.MarketSearch("lotus")
+  local items = ns.MarketListItems and ns.MarketListItems() or nil
+  ns.MarketSelect(1)
+  assert(ns.MarketSelected() == 13468, "search finds Black Lotus")
+  ns.MarketSearch("")
+  ns.ToggleMarket()
+  ns.market = keepMarket
+  print("market tab check: ok")
+end
 -- past prices file (no Battle.net keys needed) is merged once; chart window opens and follows
 do
   local id, now = 13467, ns.Now()

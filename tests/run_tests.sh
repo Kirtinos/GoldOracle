@@ -14,4 +14,5 @@ python3 companion/wowhead_test.py
 python3 companion/dayprofile_test.py
 python3 companion/app_test.py
 python3 companion/publish_test.py
+python3 companion/wide_test.py
 echo "companion test: ok"

@@ -244,7 +244,7 @@ function ns.Chart(parent, opts)
 
   -- Earliest price we have for the item (limits zooming out and moving left).
   local function firstPrice(id)
-    local h = (shown and shown.series) or ns.db.prices[id]
+    local h = (shown and (shown.series or shown.hist)) or ns.db.prices[id]
     return h and h[1] and h[1][1] or nil
   end
 
@@ -273,7 +273,7 @@ function ns.Chart(parent, opts)
     local series = p.series ~= nil
 
     -- one point past each edge, so the line runs to the edge of the chart
-    local all = p.series or ns.db.prices[p.id] or {}
+    local all = p.series or p.hist or ns.db.prices[p.id] or {}     -- hist: the Market tab's whole-house history
     local pts = {}
     for i, smp in ipairs(all) do
       local nextIn = all[i + 1] and all[i + 1][1] >= t0
@@ -800,7 +800,7 @@ function ns.Chart(parent, opts)
     end
   end
   function c:PriceAt(t, back)       -- price at or just before t
-    local h = shown and ns.db.prices[shown.id]
+    local h = shown and (shown.hist or ns.db.prices[shown.id])
     local best
     for _, pt in ipairs(h or {}) do if pt[1] <= t then best = pt else break end end
     return best

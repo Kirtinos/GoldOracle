@@ -1,7 +1,324 @@
--- GoldOracle: spare file, kept empty on purpose.
--- WoW only loads files that existed when the game started, so a /reload can't pick up a
--- file an update adds. These spare files are listed in the .toc from v0.16.2 on: future
--- features go into them (or into existing files), so updates never add a file and a
--- /reload is always enough.
+-- GoldOracle: the "Market" tab. Every item on your auction house: search it, see its price
+-- over 30 days with how many were listed, what sold in the last 24 hours, and its best hours
+-- to buy and sell. The companion packs each item's history into one short string; it is
+-- only unpacked when you open that item, so the whole house costs little at login.
 local _, ns = ...
 ns.spareLoaded = (ns.spareLoaded or 0) + 1   -- lets Core.lua check the spares loaded
+
+local floor, max, min = math.floor, math.max, math.min
+local DAY = 86400
+local function count(n) return n >= 1000 and ns.Short(n) or tostring(floor(n)) end
+local SHOW = 300               -- rows listed at most (search narrows it down)
+
+-- Unpacking --------------------------------------------------------------------------
+-- "price;+3;=;;price|qty;=;;qty": base 36, empty = not listed then, "=" = same as before,
+-- "+x"/"-x" = changed by x/2000 from the value before (prices only).
+local function unpack(s, rel)
+  local out, prev, k = {}, nil, 0
+  for f in (s .. ";"):gmatch("([^;]*);") do
+    k = k + 1
+    if f == "" then prev = nil
+    elseif f == "=" then out[k] = prev
+    else
+      local c = f:sub(1, 1)
+      if (c == "+" or c == "-") and prev then
+        local d = tonumber(f:sub(2), 36) * (c == "+" and 1 or -1)
+        prev = floor(prev * (1 + d / 2000) + 0.5)
+      else
+        prev = tonumber(f, 36)
+      end
+      out[k] = prev
+    end
+  end
+  return out, k
+end
+ns.UnpackWide = unpack
+
+local cache, order = {}, {}
+-- Whole-house history for one item: { {t, price, listed}, ... } oldest first, or nil.
+function ns.WideHistory(id)
+  if cache[id] then return cache[id] end
+  local m = ns.market
+  local s = m and m.wide and m.wide[id]
+  local grid = m and m.wideTs
+  if not s or not grid then return nil end
+  local ps, qs = s:match("^([^|]*)|?(.*)$")
+  local p = unpack(ps or "", true)
+  local q = unpack(qs or "", false)
+  local h = {}
+  for k, t in ipairs(grid) do
+    if p[k] then h[#h + 1] = { t, p[k], q[k] } end
+  end
+  cache[id] = h; order[#order + 1] = id
+  if #order > 30 then cache[table.remove(order, 1)] = nil end    -- keep the last 30 opened
+  return h
+end
+
+-- An item's day from the companion: the same shape ns.HourProfile returns.
+function ns.WideDay(id)
+  local m = ns.market
+  local s = m and m.wideDay and m.wideDay[id]
+  if not s then return nil end
+  local a, b, c, d = s:match("^([^|]*)|([^|]*)|([^|]*)|(%d+)$")
+  if not a then return nil end
+  local hp, hq, hs = {}, {}, {}
+  for v in a:gmatch("[^,]+") do hp[#hp + 1] = tonumber(v) / 1000 end
+  for v in b:gmatch("[^,]+") do hq[#hq + 1] = tonumber(v) / 1000 end
+  for v in c:gmatch("[^,]+") do hs[#hs + 1] = tonumber(v) end
+  if #hp ~= 24 or #hq ~= 24 or #hs ~= 24 then return nil end
+  return { hp = hp, hq = hq, hs = hs, days = tonumber(d), src = "companion" }
+end
+
+-- Names ------------------------------------------------------------------------------
+-- The game knows an item's name once it has loaded it: ask for the ones we don't know a few
+-- at a time in the background and keep them (ns.db.mnames), so search works for everything.
+local loader
+local function knownName(id)
+  ns.db.mnames = ns.db.mnames or {}
+  local n = ns.ItemName(id)
+  if n then return n end
+  local get = C_Item and C_Item.GetItemNameByID
+  n = get and get(id) or (GetItemInfo and GetItemInfo(id))
+  if n then ns.db.mnames[id] = n end
+  return n
+end
+
+function ns.MarketIds()
+  local m, ids, seen = ns.market, {}, {}
+  for id in pairs((m and m.all) or {}) do if not seen[id] then seen[id] = true; ids[#ids + 1] = id end end
+  for id in pairs((m and m.wide) or {}) do if not seen[id] then seen[id] = true; ids[#ids + 1] = id end end
+  return ids
+end
+
+function ns.MarketNamesLeft()
+  local left = 0
+  for _, id in ipairs(ns.MarketIds()) do if not ns.ItemName(id) then left = left + 1 end end
+  return left
+end
+
+function ns.LoadMarketNames(onDone)
+  ns.db.mnames = ns.db.mnames or {}
+  if loader then return end
+  local todo = {}
+  for _, id in ipairs(ns.MarketIds()) do if not knownName(id) then todo[#todo + 1] = id end end
+  if #todo == 0 then if onDone then onDone() end return end
+  local i = 0
+  loader = C_Timer and C_Timer.NewTicker and C_Timer.NewTicker(0.25, function(t)
+    for _ = 1, 60 do                                     -- 240 a second: gentle on the game
+      i = i + 1
+      local id = todo[i]
+      if not id then
+        t:Cancel(); loader = nil
+        if onDone then onDone() end
+        return
+      end
+      if not knownName(id) and C_Item and C_Item.RequestLoadItemDataByID then
+        pcall(C_Item.RequestLoadItemDataByID, id)
+      end
+    end
+    if ns.RefreshMarketUI and i % 600 < 60 then ns.RefreshMarketUI(true) end
+  end)
+end
+
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+ev:SetScript("OnEvent", function(_, _, id, ok)
+  if ok and id and ns.db and ns.db.mnames and not ns.ItemName(id) then
+    local get = C_Item and C_Item.GetItemNameByID
+    local n = get and get(id)
+    if n then ns.db.mnames[id] = n end
+  end
+end)
+
+-- The tab ----------------------------------------------------------------------------
+local win, list, detail, chart, dayChart, search, sortSeg
+local selected
+local sortKey = "sold"
+local btn = {}
+
+local SORTS = { { key = "sold", label = "Most sold" }, { key = "price", label = "Price" },
+  { key = "listed", label = "Listed" }, { key = "name", label = "Name" } }
+
+local COLS = {
+  { key = "name", label = "Item", w = 300 }, { key = "price", label = "Cheapest", w = 110, justify = "RIGHT" },
+  { key = "listed", label = "Listed", w = 90, justify = "RIGHT" }, { key = "sold", label = "Sold 24h", w = 90, justify = "RIGHT" },
+  { key = "days", label = "History", w = 90, justify = "RIGHT" }, { key = "mine", label = "", w = 80 },
+}
+
+local function rows()
+  local m, c = ns.market or {}, ns.C
+  local all = m.all or {}
+  local q = search and search:GetText() or ""
+  q = q:lower():gsub("^%s+", ""):gsub("%s+$", "")
+  local items = {}
+  for _, id in ipairs(ns.MarketIds()) do
+    local name = ns.ItemName(id)
+    if q == "" or (name and name:lower():find(q, 1, true)) then
+      local a = all[id] or {}
+      items[#items + 1] = { id = id, name = name, price = a[1], listed = a[2], sold = a[3] }
+    end
+  end
+  local function by(k, desc)
+    return function(x, y)
+      local a, b = x[k] or -1, y[k] or -1
+      if a == b then return (x.name or "~") < (y.name or "~") end
+      if desc then return a > b end
+      return a < b
+    end
+  end
+  if sortKey == "name" then table.sort(items, function(x, y) return (x.name or "~" .. x.id) < (y.name or "~" .. y.id) end)
+  elseif sortKey == "price" then table.sort(items, by("price", true))
+  elseif sortKey == "listed" then table.sort(items, by("listed", true))
+  else table.sort(items, by("sold", true)) end
+  local out = {}
+  for i = 1, min(SHOW, #items) do
+    local it = items[i]
+    local tracked = ns.db.watch[it.id] or (m.items and m.items[it.id])
+    out[i] = { key = it.id, itemID = it.id, title = it.name, cols = {
+      name = it.name or (c.muted .. "item " .. it.id .. " (loading name…)|r"),
+      price = it.price and ns.Money(it.price) or (c.muted .. "-|r"),
+      listed = it.listed and count(it.listed) or (c.muted .. "-|r"),
+      sold = it.sold and (it.sold > 0 and (c.good .. count(it.sold) .. "|r") or (c.muted .. "0|r")) or (c.muted .. "-|r"),
+      days = (m.wide and m.wide[it.id]) and (c.muted .. "30 days|r") or (c.muted .. "today|r"),
+      mine = tracked and (c.accent .. "tracked|r") or "",
+    } }
+  end
+  return out, #items
+end
+
+local function showDetail()
+  local c = ns.C
+  local id = selected and selected.itemID
+  if not id then
+    chart:SetForecast(nil); chart:Hide(); dayChart:Set(nil)
+    detail:Show({ help = c.muted .. "Every item on your auction house. Search by name, pick one to see 30 days of its price and how many were listed, "
+      .. "what sold in the last day, and the hours it's cheapest and dearest. Track an item to get forecasts for it in the Forecast tab.|r", right = -352 })
+    return
+  end
+  local name = ns.ItemName(id) or ("item " .. id)
+  local h = ns.WideHistory(id) or ns.db.prices[id] or {}
+  local a = (ns.market and ns.market.all and ns.market.all[id]) or {}
+  local lo, hi
+  for _, pt in ipairs(h) do lo = min(lo or pt[2], pt[2]); hi = max(hi or 0, pt[2]) end
+  local prof = ns.HourProfile(id)
+  local bh = prof and ns.BestHours(prof)
+  local parts = { ns.Money(a[1] or (h[#h] and h[#h][2]) or 0) }
+  if a[2] then parts[#parts + 1] = c.muted .. count(a[2]) .. " listed|r" end
+  if a[3] then parts[#parts + 1] = (a[3] > 0 and c.good or c.muted) .. count(a[3]) .. " sold in 24h|r" end
+  if lo and hi and hi > lo then parts[#parts + 1] = c.muted .. "30 days " .. ns.Money(lo) .. " – " .. ns.Money(hi) .. "|r" end
+  detail:Show({ itemID = id, name = name, line = table.concat(parts, c.muted .. "  ·  |r"), right = -352 })
+  chart:Show()
+  chart:SetForecast({ id = id, name = name, hist = h, horizon = 0, span = 30 * DAY, cur = a[1] })
+  dayChart:Set(bh and { prof = prof, hours = bh } or nil)
+  local tracked = ns.db.watch[id]
+  btn.track:SetText(tracked and "Tracking" or "Track it"); btn.track:SetSelected(tracked and true or false)
+end
+
+function ns.RefreshMarketUI(quiet)
+  if not win or not win:IsShown() then return end
+  local items, total = rows()
+  local m = ns.market
+  if not m or not (m.all or m.wide) then
+    list:SetItems({}, "No market data yet: run the companion (or wait for its next download).")
+  else
+    list:SetItems(items, "Nothing on your auction house matches that.")
+  end
+  sortSeg:Select(sortKey)
+  local left = ns.MarketNamesLeft()
+  local n = #ns.MarketIds()
+  local parts = { { dot = "good", text = string.format("%s items on your auction house", count(n)) } }
+  if total > SHOW then parts[#parts + 1] = { dot = "muted", text = string.format("showing the first %d · search to narrow it", SHOW) } end
+  if left > 0 then parts[#parts + 1] = { dot = "warn", text = string.format("loading names: %s to go", count(left)) } end
+  if m and m.allTs then
+    local age = (ns.Now() - m.allTs) / 3600
+    parts[#parts + 1] = { dot = age > 3 and "warn" or "good", text = string.format("prices %s ago", age < 1 and (floor(age * 60) .. " min") or (floor(age) .. " h")) }
+  end
+  win.footer:Set(parts, "Shift-click: link in chat")
+  if not quiet then
+    if selected then
+      local still
+      for _, it in ipairs(list.items) do if it.key == selected.key then still = it end end
+      if still then selected = still end
+    end
+    showDetail()
+  end
+end
+
+local function build()
+  win = ns.Window("GoldOracleMarket", "market", "whole auction house")
+  local y = win.top
+  search = ns.EditBox(win, 300, 30)
+  search:SetPoint("TOPLEFT", 12, y)
+  local ph = ns.Text(search, "GoldOracleFont_Muted"); ph:SetPoint("LEFT", 12, 0); ph:SetText("Search every item…")
+  search:HookScript("OnEditFocusGained", function() ph:Hide() end)
+  search:HookScript("OnEditFocusLost", function(self) ph:SetShown(self:GetText() == "") end)
+  local gen = 0
+  search:SetScript("OnTextChanged", function(self)        -- once typing pauses
+    ph:SetShown(self:GetText() == "" and not self:HasFocus())
+    gen = gen + 1
+    local g = gen
+    C_Timer.After(0.2, function() if g == gen then ns.RefreshMarketUI(true) end end)
+  end)
+  search:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  search:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+  sortSeg = ns.Seg(win, SORTS, function(k) sortKey = k; ns.RefreshMarketUI(true) end, { h = 30, pad = 22 })
+  sortSeg:SetPoint("TOPRIGHT", -12, y)
+
+  list = ns.RowList(win, 12, y - 40, ns.WIN_W - 24, {
+    rows = 7, icon = true, cols = COLS,
+    onSelect = function(it) selected = it; showDetail() end,
+    menu = function(it)
+      local id = it.itemID
+      return {
+        { text = ns.db.watch[id] and "Stop tracking" or "Track it (forecasts in the Forecast tab)", func = function()
+          ns.db.watch[id] = (not ns.db.watch[id]) or nil; ns.RefreshMarketUI(); if ns.RefreshUI then ns.RefreshUI() end end },
+        { text = "Find on AH", disabled = not ns.ahOpen, func = function()
+          local sorts = { { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }
+          pcall(C_AuctionHouse.SendSearchQuery, C_AuctionHouse.MakeItemKey(id), sorts, true) end },
+      }, it.title
+    end,
+  })
+
+  local BOT = ns.FOOT_H + 10
+  detail = ns.DetailPanel(win)
+  detail:SetPoint("TOPLEFT", 12, y - 40 - list:Height() - 12)
+  detail:SetPoint("BOTTOMRIGHT", -12, BOT + 40)
+  chart = ns.Chart(detail)
+  chart:SetPoint("TOPLEFT", 4, -58); chart:SetPoint("BOTTOMRIGHT", -346, 2)
+  dayChart = ns.DayChart(detail)
+  dayChart:SetPoint("TOPRIGHT", -10, -10); dayChart:SetPoint("BOTTOMRIGHT", -10, 10); dayChart:SetWidth(330)
+
+  btn.track = ns.Button(win, "Track it", 120, 30, nil, "Track it",
+    "Adds it to your tracked items: forecasts, alerts and the full chart in the Forecast tab. The companion keeps its full hourly history from then on.")
+  btn.track:SetPoint("BOTTOMLEFT", 12, BOT)
+  btn.track:SetScript("OnClick", function()
+    local id = selected and selected.itemID
+    if not id then return end
+    ns.db.watch[id] = (not ns.db.watch[id]) or nil
+    ns.RefreshMarketUI(); if ns.RefreshUI then ns.RefreshUI() end
+  end)
+  btn.find = ns.Button(win, "Find on AH", 110, 30, nil, "Find on AH", "Searches the selected item on the auction house. One click, one search.")
+  btn.find:SetPoint("LEFT", btn.track, "RIGHT", 6, 0)
+  btn.find:SetScript("OnClick", function()
+    local id = selected and selected.itemID
+    if not id or not ns.ahOpen then return end
+    local sorts = { { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }
+    pcall(C_AuctionHouse.SendSearchQuery, C_AuctionHouse.MakeItemKey(id), sorts, true)
+  end)
+end
+
+function ns.ToggleMarket()
+  if not win then build() end
+  if win:IsShown() then win:Hide() else
+    win:Show(); ns.RefreshMarketUI()
+    ns.LoadMarketNames(function() ns.RefreshMarketUI(true) end)
+  end
+end
+
+-- for tests and previews
+function ns.MarketSearch(text) if search then search:SetText(text or ""); ns.RefreshMarketUI(true) end end
+function ns.MarketSelect(i)
+  if not list then return end
+  selected = list.items[i]; list.selected = selected and selected.key; list:Refresh(); showDetail()
+end
+function ns.MarketSelected() return selected and selected.itemID end

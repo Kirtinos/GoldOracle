@@ -89,7 +89,7 @@ function ns.HourProfile(id)
       end
       return { hp = hp, hq = hq, hs = hs, days = f.hd or 0, src = "companion" }
     end
-    return ownProfile(id) or false
+    return ownProfile(id) or (ns.WideDay and ns.WideDay(id)) or false
   end) or nil
 end
 

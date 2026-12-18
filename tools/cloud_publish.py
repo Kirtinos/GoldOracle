@@ -46,13 +46,22 @@ def add_snapshot(db, snap, keep):
     and every item's latest price (cloud_sync.store does that)."""
     slim = dict(snap)
     slim["snap"] = [r for r in snap.get("snap", []) if r[1] in keep]
-    cloud_sync.store(db, slim, keep)
+    cloud_sync.store(db, slim, keep, wide=False)
     # store() saved the latest prices from the slim list only: redo them from the full list
     by_house = {}
     for h, i, mn, mk, q, n in snap.get("snap", []):
         by_house.setdefault(h, []).append((i, mn, q))
     for h, rows in by_house.items():
         fa.store_latest(db, h, rows, int(snap["ts"]))
+    # the whole of the faction house, thinned, for the Market tab (from the full list too)
+    sold_by = {}
+    for h, i, q, _ in snap.get("sold", []):
+        sold_by.setdefault(h, {})[i] = sold_by.get(h, {}).get(i, 0) + (q or 0)
+    facs = snap.get("facs") or ([snap["fac"]] if snap.get("fac") else [])
+    for h in facs:
+        if by_house.get(h):
+            fa.store_wide(db, h, by_house[h], int(snap["ts"]), sold_by.get(h, {}))
+    fa.thin_wide(db, int(snap["ts"]))
     now = int(snap["ts"])
     db.execute("DELETE FROM sold WHERE ts < ? AND item NOT IN (%s)" % ",".join(str(int(i)) for i in keep) if keep
                else "DELETE FROM sold WHERE ts < ?", (now - ALL_SOLD_HOURS * 3600,))

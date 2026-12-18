@@ -1312,6 +1312,7 @@ local PANES = {
   { "operations", "Operations", function() ns.ToggleOperations() end },
   { "ledger",     "Ledger",     function() ns.ToggleLedger() end },
   { "flip",       "Flip",       function() ns.ToggleFlip() end },
+  { "market",     "Market",     function() ns.ToggleMarket() end },
   { "tools",      "Tools",      function() ns.ToggleTools() end, function() return ns.AnyToolModule() end },
 }
 
