@@ -987,7 +987,7 @@ function ns.RowList(parent, x, y, width, opts)
           row.iconF:SetIcon(tex); row.iconF:SetShown(tex ~= nil)
           row.iconF:SetQuality(it.itemID and ns.ItemQuality(it.itemID) or nil)
         end
-        local sel = self.selected ~= nil and it.key == self.selected
+        local sel = it.picked or (self.selected ~= nil and it.key == self.selected)   -- picked: several at once
         row.sel:SetShown(sel); row.bar:SetShown(sel)
         row:Show()
       elseif r == 1 and self.empty and r <= opts.rows then

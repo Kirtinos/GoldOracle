@@ -527,7 +527,7 @@ local function buildPicker()
   picker.tChart = filter(208, "On the chart only", "onlyChart")
   picker.list = ns.RowList(picker, 16, picker.top - 74, 388, {
     rows = 9, icon = true, header = false,
-    cols = { { key = "pick", label = "", w = 22 }, { key = "name", label = "Item", w = 228 }, { key = "tag", label = "", w = 70, justify = "RIGHT" } },
+    cols = { { key = "name", label = "Item", w = 256 }, { key = "tag", label = "", w = 70, justify = "RIGHT" } },
     onSelect = function(it)
       local cur = ns.ChartCompares()
       local list, found = {}, false
@@ -539,6 +539,7 @@ local function buildPicker()
         list[#list + 1] = { id = it.itemID, name = it.title, pts = historyFor(it.itemID) }
       end
       ns.SetChartCompares(list)
+      picker.list.selected = nil
       ns.RefreshComparePicker()
     end,
   })
@@ -563,11 +564,8 @@ function ns.RefreshComparePicker()
     if (not picker.onlyTracked or cand.watched) and (not picker.onlyChart or k) then
       local col = k and ns.CompareColors[k]
       local hex = col and string.format("%02x%02x%02x", floor(col[1] * 255), floor(col[2] * 255), floor(col[3] * 255))
-      items[#items + 1] = { key = cand.id, itemID = cand.id, title = cand.name, cols = {
-        -- icon, then the box, then the name: an empty box, or the check mark in its chart colour
-        pick = k and string.format("|TInterface\\Buttons\\UI-CheckBox-Check:20:20:0:0:32:32:0:32:0:32:%d:%d:%d|t",
-          floor(col[1] * 255), floor(col[2] * 255), floor(col[3] * 255))
-          or "|TInterface\\Buttons\\UI-CheckBox-Up:20:20:0:0:32:32:0:32:0:32:120:110:95|t",
+      -- on the chart: the row is highlighted (like a selected row) and the name is in its chart colour
+      items[#items + 1] = { key = cand.id, itemID = cand.id, title = cand.name, picked = k ~= nil, cols = {
         name = k and ("|cff" .. hex .. cand.name .. "|r") or cand.name,
         tag = cand.watched and (c.muted .. "tracked|r") or "",
       } }

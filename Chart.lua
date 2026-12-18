@@ -294,6 +294,18 @@ function ns.Chart(parent, opts)
     -- price scale from what's visible
     local lo, hi = math.huge, 0
     for _, pt in ipairs(pts) do if pt[1] >= t0 and pt[1] <= t1 then lo = min(lo, pt[2]); hi = max(hi, pt[2]) end end
+    if compare and not compact then             -- the compared lines fit on the chart too
+      for _, cmp in ipairs(compare) do
+        if cmp.k then
+          for _, smp in ipairs(cmp.pts or {}) do
+            if smp[1] >= t0 and smp[1] <= min(t1, now) then
+              local v = smp[2] * cmp.k
+              lo = min(lo, v); hi = max(hi, v)
+            end
+          end
+        end
+      end
+    end
     local showFc = self.show.forecast and not series
     if now >= t0 and now <= t1 and showFc then
       for _, v in ipairs({ p.cur, p.target, p.low, p.high }) do if v then lo = min(lo, v); hi = max(hi, v) end end
@@ -383,18 +395,22 @@ function ns.Chart(parent, opts)
     local ext = math.max((m and m.umbralUntil) or 0, ns.db.pastUntil or 0)
     if ext > 0 and t0 < ext and not series then self.usedUmbral = true end
 
-    -- other items, each scaled to start at the same price, each in its own colour
+    -- other items, each in its own colour, scaled so its average matches this item's over the
+    -- time both have prices (worked out once per item, not per view: zooming and moving keep
+    -- every line in place, just like the item's own line)
     if compare and not compact then
-      local base
-      for _, pt in ipairs(pts) do if pt[1] >= t0 then base = pt[2]; break end end
       for _, cmp in ipairs(compare) do
-        local cp = {}
-        for _, smp in ipairs(cmp.pts or {}) do if smp[1] >= t0 and smp[1] <= min(t1, now) then cp[#cp + 1] = smp end end
-        local cbase = cp[1] and cp[1][2]
-        if base and cbase and cbase > 0 then
-          local k = base / cbase
+        local cp, all = {}, cmp.pts or {}
+        for i, smp in ipairs(all) do          -- plus one point past each edge, like the main line
+          local nextIn = all[i + 1] and all[i + 1][1] >= t0
+          local prevIn = all[i - 1] and all[i - 1][1] <= t1
+          if smp[1] <= now and ((smp[1] >= t0 and smp[1] <= t1) or (smp[1] < t0 and nextIn) or (smp[1] > t1 and prevIn)) then
+            cp[#cp + 1] = smp
+          end
+        end
+        if cmp.k and #cp >= 2 then
           for i = 2, #cp do
-            clipSeg(X(cp[i - 1][1]), Y(cp[i - 1][2] * k), X(cp[i][1]), Y(cp[i][2] * k), W, seg, cmp.color, 1.6)
+            clipSeg(X(cp[i - 1][1]), Y(cp[i - 1][2] * cmp.k), X(cp[i][1]), Y(cp[i][2] * cmp.k), W, seg, cmp.color, 1.6)
           end
         end
       end
@@ -703,13 +719,29 @@ function ns.Chart(parent, opts)
     self:SetCompares(pts and { { pts = pts, name = name } } or nil)
   end
   -- list: { { pts, name, id }, ... }, up to 4
+  local function scaleFor(main, other)
+    if not main or not other or #main == 0 or #other == 0 then return nil end
+    local a0 = max(main[1][1], other[1][1])
+    local a1 = min(main[#main][1], other[#other][1])
+    local function avg(h)
+      local sm, n = 0, 0
+      for _, p in ipairs(h) do if p[1] >= a0 and p[1] <= a1 and p[2] > 0 then sm = sm + p[2]; n = n + 1 end end
+      return n > 0 and sm / n or nil
+    end
+    local am, ao = avg(main), avg(other)
+    if not (am and ao) then                         -- no time in common: match the latest prices
+      am, ao = main[#main][2], other[#other][2]
+    end
+    return (ao and ao > 0) and am / ao or nil
+  end
   function c:SetCompares(list)
     compare = nil
     if list and #list > 0 then
       compare = {}
+      local main = shown and (shown.series or shown.hist or ns.db.prices[shown.id])
       for i, it in ipairs(list) do
         if i > #ns.CompareColors then break end
-        compare[i] = { pts = it.pts, name = it.name, id = it.id, color = ns.CompareColors[i] }
+        compare[i] = { pts = it.pts, name = it.name, id = it.id, color = ns.CompareColors[i], k = scaleFor(main, it.pts) }
       end
     end
     if shown then self:SetForecast(shown, true) end
