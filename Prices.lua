@@ -129,7 +129,27 @@ function ns.OnReplicateList()
     if not ns.ProgressActive() then ns.ProgressStart("Reading full scan", n) else ns.ProgressTotal(n, "Reading full scan") end
   end
   local i = 0
+  -- Is the full scan's buyout the price of one item, or of the whole listing? It differs
+  -- between game versions (on Forever it's the price of one: 87c Anti-Venom was read as
+  -- 87c for 100, i.e. under 1c each). The first few thousand listings are held back and
+  -- compared with prices you searched recently; then the right reading is used for all.
+  local mode = ns.db.replicateMode          -- "each" or "total", remembered from the last scan
+  local held, votes = {}, { each = 0, total = 0 }
+  local function take(itemID, name, count, buyout, owner)
+    local unit = (mode == "total") and (buyout / count) or buyout
+    qty[itemID] = (qty[itemID] or 0) + count
+    if owner ~= me and ns.OperationsOnListing then ns.OperationsOnListing(itemID, unit, count, name) end
+    if not best[itemID] or unit < best[itemID] then best[itemID] = unit; names[itemID] = name end
+  end
+  local function decide()
+    if votes.each + votes.total > 0 then mode = (votes.total > votes.each) and "total" or "each" end
+    mode = mode or "each"
+    ns.db.replicateMode = mode
+    for _, h in ipairs(held) do take(h[1], h[2], h[3], h[4], h[5]) end
+    held = nil
+  end
   local function finish()
+    if held then decide() end
     local c = 0
     for id, p in pairs(best) do
       if ns.db.watch[id] or ns.Items[id] or ns.FallbackPrice[id] or ns.db.opts.recordAll then ns.RecordPrice(id, p, names[id], qty[id]) end
@@ -158,10 +178,20 @@ function ns.OnReplicateList()
       if clock and (k - i) % 250 == 249 and clock() - t0 > 6 then last = k - 1; break end
       local name, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(k)
       if itemID and buyout and buyout > 0 and count and count > 0 then
-        local unit = buyout / count
-        qty[itemID] = (qty[itemID] or 0) + count
-        if owner ~= me and ns.OperationsOnListing then ns.OperationsOnListing(itemID, unit, count, name) end
-        if not best[itemID] or unit < best[itemID] then best[itemID] = unit; names[itemID] = name end
+        if held then
+          held[#held + 1] = { itemID, name, count, buyout, owner }
+          if count > 1 then                  -- which reading matches what you saw when searching?
+            local cur, t = ns.CurrentPrice(itemID)
+            if cur and cur > 0 and t and ns.Now() - t < 2 * 86400 then
+              local de = math.abs(math.log(buyout / cur))
+              local dt = math.abs(math.log(buyout / count / cur))
+              if de < dt then votes.each = votes.each + 1 elseif dt < de then votes.total = votes.total + 1 end
+            end
+          end
+          if #held >= 4000 then decide() end
+        else
+          take(itemID, name, count, buyout, owner)
+        end
       end
     end
     i = last + 1

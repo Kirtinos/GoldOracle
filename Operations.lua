@@ -123,7 +123,7 @@ function ns.OperationsOnListing(id, unit, qty, name)
   if not id or not unit or unit <= 0 then return end
   local rows = buf[id]
   if not rows then rows = {}; buf[id] = rows end
-  if name then bufNames[id] = name end
+  if name and name ~= "" then bufNames[id] = name end     -- a full scan can give "" before it loads
   -- keep the BUF_ROWS cheapest, sorted
   local n = #rows
   if n >= BUF_ROWS and unit >= rows[n].p then return end
@@ -197,7 +197,7 @@ end
 
 local function evaluate(id, rows)
   local o = ns.OpsOpts()
-  local name = bufNames[id] or ns.ItemName(id)
+  local name = bufNames[id] or ns.ItemName(id) or ("item " .. id)
   local cap = ns.SpendCap()
   local now = ns.Now()
 
@@ -256,6 +256,9 @@ local function evaluate(id, rows)
     elseif not nextUp then nextUp = r.p end
   end
   if q == 0 then return false end
+  -- No listing above the cheap ones (all the cheapest few are under the line): that's just
+  -- today's price, and the "normal" price is out of date. Not a deal.
+  if not nextUp and #rows >= 3 then return false end
   local relist = nextUp and min(nextUp - (o.undercut and 1 or 0), ref) or ref
   if relist <= maxU then return false end
 
