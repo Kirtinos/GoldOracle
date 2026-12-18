@@ -73,12 +73,16 @@ end
 -- The game knows an item's name once it has loaded it: ask for the ones we don't know a few
 -- at a time in the background and keep them (ns.db.mnames), so search works for everything.
 local loader
+-- A real name, or nil: the game can answer "" for an item it hasn't loaded yet.
+local function real(n) if type(n) == "string" and n ~= "" then return n end end
+local function nameOf(id) return real(ns.ItemName(id)) end
+
 local function knownName(id)
   ns.db.mnames = ns.db.mnames or {}
-  local n = ns.ItemName(id)
+  local n = nameOf(id)
   if n then return n end
   local get = C_Item and C_Item.GetItemNameByID
-  n = get and get(id) or (GetItemInfo and GetItemInfo(id))
+  n = real(get and get(id)) or real(GetItemInfo and GetItemInfo(id))
   if n then ns.db.mnames[id] = n end
   return n
 end
@@ -92,12 +96,13 @@ end
 
 function ns.MarketNamesLeft()
   local left = 0
-  for _, id in ipairs(ns.MarketIds()) do if not ns.ItemName(id) then left = left + 1 end end
+  for _, id in ipairs(ns.MarketIds()) do if not nameOf(id) then left = left + 1 end end
   return left
 end
 
 function ns.LoadMarketNames(onDone)
   ns.db.mnames = ns.db.mnames or {}
+  for id, n in pairs(ns.db.mnames) do if not real(n) then ns.db.mnames[id] = nil end end   -- blanks saved earlier
   if loader then return end
   local todo = {}
   for _, id in ipairs(ns.MarketIds()) do if not knownName(id) then todo[#todo + 1] = id end end
@@ -120,13 +125,20 @@ function ns.LoadMarketNames(onDone)
   end)
 end
 
+local pending = false
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("ITEM_DATA_LOAD_RESULT")
 ev:SetScript("OnEvent", function(_, _, id, ok)
-  if ok and id and ns.db and ns.db.mnames and not ns.ItemName(id) then
+  if ok and id and ns.db and ns.db.mnames and not nameOf(id) then
     local get = C_Item and C_Item.GetItemNameByID
-    local n = get and get(id)
-    if n then ns.db.mnames[id] = n end
+    local n = real(get and get(id)) or real(GetItemInfo and GetItemInfo(id))
+    if n then
+      ns.db.mnames[id] = n
+      if not pending and C_Timer then                      -- show new names once a second at most
+        pending = true
+        C_Timer.After(1, function() pending = false; if ns.RefreshMarketUI then ns.RefreshMarketUI(true) end end)
+      end
+    end
   end
 end)
 
@@ -152,7 +164,7 @@ local function rows()
   q = q:lower():gsub("^%s+", ""):gsub("%s+$", "")
   local items = {}
   for _, id in ipairs(ns.MarketIds()) do
-    local name = ns.ItemName(id)
+    local name = nameOf(id)
     if q == "" or (name and name:lower():find(q, 1, true)) then
       local a = all[id] or {}
       items[#items + 1] = { id = id, name = name, price = a[1], listed = a[2], sold = a[3] }
@@ -195,7 +207,7 @@ local function showDetail()
       .. "what sold in the last day, and the hours it's cheapest and dearest. Track an item to get forecasts for it in the Forecast tab.|r", right = -352 })
     return
   end
-  local name = ns.ItemName(id) or ("item " .. id)
+  local name = nameOf(id) or knownName(id) or ("item " .. id)
   local h = ns.WideHistory(id) or ns.db.prices[id] or {}
   local a = (ns.market and ns.market.all and ns.market.all[id]) or {}
   local lo, hi

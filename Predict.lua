@@ -42,7 +42,7 @@ function ns.Now() return (ns.clock and ns.clock()) or time() end
 function ns.ItemName(id)
   if ns.Items[id] then return ns.Items[id].name end
   if ns.db and ns.db.names and ns.db.names[id] then return ns.db.names[id] end
-  if ns.db and ns.db.mnames and ns.db.mnames[id] then return ns.db.mnames[id] end   -- Market tab's names
+  if ns.db and ns.db.mnames and ns.db.mnames[id] and ns.db.mnames[id] ~= "" then return ns.db.mnames[id] end   -- Market tab's names
   return nil
 end
 
