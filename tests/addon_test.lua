@@ -979,6 +979,19 @@ do
   ns.ClearCache()
   print("named item already falling: ok (" .. string.format("%+.0f%%", p.pct * 100) .. ")")
 end
+-- confidence: the same reasons give about the same confidence over 1, 3 and 7 days
+do
+  local keepSig = ns.db.signals
+  local now = ns.Now()
+  ns.db.signals = { { id = 13463, name = "Dreamfoil", kind = "craft", dir = 1, mag = 0.2, conf = 0.8,
+    reason = "recipes need more", src = "hotfix", t = now - 3600 } }
+  ns.ClearCache()
+  local c1, c7 = ns.Predict(13463, 1).confidence, ns.Predict(13463, 7).confidence
+  assert(c7 > 0 and math.abs(c1 - c7) / c7 < 0.35, string.format("1 day %.2f vs 7 days %.2f", c1, c7))
+  ns.db.signals = keepSig
+  ns.ClearCache()
+  print("confidence check: ok")
+end
 -- no crafting floor for things you can loot or gather (Rugged Leather), even with a recipe for it
 do
   ns.CharData().crafts[999002] = { out = 8170, reagents = { [4304] = 5 }, qMin = 1 }

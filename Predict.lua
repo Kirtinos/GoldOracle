@@ -369,10 +369,20 @@ local function predict(id, horizon)
 
   local label = "STABLE"
   if total >= 0.04 then label = "RISING" elseif total <= -0.04 then label = "FALLING" end
+
+  -- Confidence, the same scale for 1, 3 and 7 days: how strong the reasons are for that
+  -- length of forecast (1-day effects are smaller by design), whether they point the same
+  -- way, and how often this item's model has been right in its backtest.
+  local signed = 0
+  for _, r in ipairs(reasons) do signed = signed + r.v end
+  local strength = min(1, (evidence / (RULE_SCALE[H] or 1)) * 3)
+  local agree = evidence > 0 and abs(signed) / evidence or 0
+  local track = (model and model.hit) and (0.6 + 0.4 * model.hit) or 0.85
+  local confidence = max(0, min(1, strength * (0.5 + 0.5 * agree) * track))
   table.sort(reasons, function(a, b) return abs(a.v) > abs(b.v) end)
   local p = {
     id = id, name = name or ("item " .. id), pct = total, label = label, horizon = H,
-    confidence = min(1, evidence * 3), cur = cur, target = target, low = low, high = high, sigma = sigma,
+    confidence = confidence, cur = cur, target = target, low = low, high = high, sigma = sigma,
     reasons = reasons, contrib = contrib, model = model,
   }
   p.signal, p.signalWhy = ns.Signal(p)
