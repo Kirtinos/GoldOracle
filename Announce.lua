@@ -168,8 +168,10 @@ function ns.ParseAnnouncement(text, src, t)
     elseif down and not up then dir, what = 1, "harder to get, less supply"
     elseif demand then dir, what = 1, "new uses, more demand" end
     if not dir then return end
-    local mag = anyOf(l, STRONG) and 0.25 or 0.15
-    if inTitle then mag = mag + 0.05 end
+    -- big enough for what really happens: a named item can halve (Black Lotus from every
+    -- flower) or double; at 60% confidence that's -21% to -42% before the price confirms it
+    local mag = anyOf(l, STRONG) and 0.6 or 0.35
+    if inTitle then mag = mag + 0.1 end
     for _, h in ipairs(hits) do
       if h.id then signal(h.id, dir, mag, "blue post: " .. what .. " (named in the post)", inTitle and "" or raw, 0.6, true) end
     end

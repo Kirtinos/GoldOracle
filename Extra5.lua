@@ -81,6 +81,27 @@ function ns.RescoreAnnounceSignals()
   return n
 end
 
+-- v0.19.2 made named items' effects bigger: size the ones already saved again (keeping
+-- whether the price confirmed them and whether they're locked in).
+function ns.ResizeWatchedSignals()
+  if not ns.ParseAnnouncement then return 0 end
+  local n = 0
+  for _, s in ipairs(ns.db.signals or {}) do
+    if s.kind == "announce" and s.watch and s.id then
+      local text = (s.line and s.line ~= "") and s.line or s.src
+      for _, x in ipairs(ns.ParseAnnouncement(text, s.src, s.t)) do
+        if x.id == s.id and x.dir == s.dir and x.watch and x.mag > s.mag / ((s.locked and s.confirmedT) and 2 or 1) then
+          s.mag = x.mag * ((s.locked and s.confirmedT) and ns.WATCH_BOOST or 1)
+          n = n + 1
+          break
+        end
+      end
+    end
+  end
+  if n > 0 and ns.ClearCache then ns.ClearCache() end
+  return n
+end
+
 -- Check on login, every 5 minutes, and whenever a price comes in for a watched item.
 local f = CreateFrame("Frame")
 f:RegisterEvent("PLAYER_LOGIN")
@@ -90,6 +111,10 @@ f:SetScript("OnEvent", function()
     local n = ns.RescoreAnnounceSignals()
     ns.db.rescore1 = true
     if n > 0 then ns.Print(n .. " item(s) named in posts now get a bigger, watched effect.") end
+  end
+  if not ns.db.resize2 then
+    ns.ResizeWatchedSignals()
+    ns.db.resize2 = true
   end
   ns.UpdateWatched()
   if C_Timer and C_Timer.NewTicker then C_Timer.NewTicker(300, function() ns.UpdateWatched() end) end

@@ -53,7 +53,9 @@ end
 
 local function signalValue(s, now)
   local ageDays = max(0, now - (s.t or now)) / 86400
-  return s.dir * s.mag * (s.boost or 1) * s.conf * (0.5 ^ (ageDays / HALF_LIFE_DAYS))
+  -- one post can halve an item's price or double it, not more
+  local full = max(-0.6, min(1.0, s.dir * s.mag * (s.boost or 1) * s.conf))
+  return full * (0.5 ^ (ageDays / HALF_LIFE_DAYS))
 end
 
 -- Sum of direct signals for an item; `onlyKinds` filters by kind when given.
@@ -153,19 +155,31 @@ local function predict(id, horizon)
   -- Notes and in-game detection often report the same change, so per kind the
   -- strongest signal counts fully and the others count a quarter.
   local byKind = {}
+  local newsDir          -- an item named in a recent post: the price is moving to a new level
   for _, s in ipairs(db.signals) do
     if sameItem(s, id, lname) then
       local v = signalValue(s, now)
       local text = s.reason .. " [" .. (s.src or "?") .. "]"
+      if s.watch and s.t and now - s.t < 14 * 86400 then newsDir = s.dir end
       -- Already priced in: if we know the price from when the change went live, the
       -- forecast only expects the part of the move that hasn't happened yet. Without
-      -- that price, the effect just fades with age.
-      local p0 = cur and s.t and s.t < now - 6 * 3600 and ns.PriceAt and ns.PriceAt(id, s.t, 24 * 3600)
+      -- that price, the effect just fades with age. Watched items (named in a post) use
+      -- the last price before the post, from an hour after it.
+      local p0
+      if cur and s.t and s.watch and s.t < now - 3600 then
+        for _, smp in ipairs(db.prices[id] or {}) do
+          if smp[1] <= s.t and smp[1] >= s.t - 24 * 3600 then p0 = smp[2] end
+        end
+      elseif cur and s.t and s.t < now - 6 * 3600 and ns.PriceAt then
+        p0 = ns.PriceAt(id, s.t, 24 * 3600)
+      end
       if p0 and p0 > 0 then
-        local full = s.dir * s.mag * (s.boost or 1) * s.conf
+        local full = max(-0.6, min(1.0, s.dir * s.mag * (s.boost or 1) * s.conf))
         local moved = cur / p0 - 1
         if moved * full > 0 then
-          local left = (abs(moved) >= abs(full)) and 0 or (full - moved)
+          -- what's left, as a change from today's price: where the news says it ends up
+          -- (the price before it, moved by the full effect) compared with now
+          local left = (abs(moved) >= abs(full)) and 0 or (p0 * (1 + full) / cur - 1)
           if abs(left) < abs(v) then v = left end   -- never more than the age-faded effect
           text = text .. string.format(" (already moved %+.0f%% of an expected %+.0f%%)", moved * 100, full * 100)
         end
@@ -211,6 +225,12 @@ local function predict(id, horizon)
     local trust = model.skill and max(0.2, min(1, model.skill + 0.3)) or 0.5
     local v = (math.exp(model[hk]) - 1) * trust
     local bt = model.skill and string.format(" (backtest: %s%.0f%% vs no change)", model.skill >= 0 and "better by " or "worse by ", abs(model.skill) * 100) or ""
+    -- After a post that names the item, its old prices no longer say where it's heading:
+    -- the model would pull it back towards the old average. Mostly ignore that pull.
+    if newsDir and v * newsDir < 0 then
+      v = v * 0.15
+      bt = bt .. " (mostly set aside: a post changed its price level)"
+    end
     add(v, "statistical model: trend and weekly pattern" .. bt, "stat")
   else
     local h = db.prices[id]

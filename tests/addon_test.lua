@@ -949,6 +949,36 @@ do
   assert(before < 0, "Black Lotus forecast to fall")
   print("watched posts check: ok")
 end
+-- a named item that has already fallen a lot: the forecast aims at where the post says it
+-- ends up (from the price before the post), and the old average doesn't pull it back up
+do
+  local keepSig, keepMarket = ns.db.signals, ns.market
+  local now = ns.Now()
+  local id = 13468
+  local keepPrices = ns.db.prices[id]
+  ns.db.prices[id] = {}
+  for k = 72, 5, -1 do table.insert(ns.db.prices[id], { now - k * 3600, 150000 }) end
+  table.insert(ns.db.prices[id], { now - 3 * 3600, 83000 })
+  table.insert(ns.db.prices[id], { now - 60, 94800 })
+  local sig = ns.ParseAnnouncement("Black Lotus is now dropping from random flowers, a massive buff to Herbalism.",
+    "Massive Buffs to Herbalism - Black Lotus from Random Flowers", now - 4 * 3600)
+  local lotus
+  for _, x in ipairs(sig) do if x.id == id then lotus = x end end
+  assert(lotus and lotus.mag >= 0.6, "named, strong, in the title: big")
+  lotus.boost = 2                                                     -- it fell well past 5% within the day
+  ns.db.signals = { lotus }
+  -- a statistical model that would pull it back up 30%
+  ns.market = { generated = now, items = { [id] = { f = { m = { h1 = 0.1, h3 = 0.2, h7 = 0.26, skill = 0.3, hit = 0.6, bt = 10 } } } } }
+  ns.ClearCache()
+  local p = ns.Predict(id, 7)
+  local full = -lotus.mag * 2 * lotus.conf
+  local aim = 150000 * (1 + math.max(-0.6, full))
+  assert(p.pct < -0.1, "still expected to fall further, got " .. p.pct)
+  assert(math.abs(p.target - aim) / aim < 0.25, string.format("aims near %d, got %d", aim, p.target))
+  ns.db.signals, ns.market, ns.db.prices[id] = keepSig, keepMarket, keepPrices
+  ns.ClearCache()
+  print("named item already falling: ok (" .. string.format("%+.0f%%", p.pct * 100) .. ")")
+end
 -- Market tab: the whole house, unpacked only when opened
 do
   local keepMarket = ns.market
