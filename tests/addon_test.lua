@@ -799,7 +799,7 @@ do
     { id = id, name = "Dreamfoil", kind = "craft", dir = -1, mag = 0.2, conf = 0.75, reason = "too old to show",
       src = "old", t = now - 40 * 86400 },
   }
-  ns.db.events = { { name = "Blackwing Lair", t = now + 3 * 86400, kind = "raid", auto = true } }
+  ns.db.events = { { name = "Phase 3", t = now + 3 * 86400, kind = "launch", auto = true } }   -- launches move herbs
   local p = ns.Predict(id, 7)
   c:SetForecast(p)
   assert(c.usedMarks == 3, "expected 3 markers (hotfix, blue post, event), got " .. c.usedMarks)
@@ -853,6 +853,30 @@ do
   assert(math.abs((c.t1 - c.t0) - span0) < 1, "reset")
   c:SetForecast(ns.Predict(13510, 7))                   -- another item starts at the default view
   print("chart interaction check: ok")
+end
+-- big moves: a calendar event that moves nothing for this item is never named as its cause
+do
+  local c = ns.Chart(CreateFrame("Frame"))
+  rawset(c.plot, "GetWidth", function() return 600 end)
+  rawset(c.plot, "GetHeight", function() return 200 end)
+  local id, now = 13463, ns.Now()
+  ns.db.prices[id] = {}
+  for i = 10, 0, -1 do
+    table.insert(ns.db.prices[id], { now - i * 86400, (i <= 5 and i >= 3) and 6000 or 10000 })   -- a 40% dip
+  end
+  local keepEv, keepSig = ns.db.events, ns.db.signals
+  ns.db.signals = {}
+  ns.db.events = { { name = "Call to Arms: Arathi Basin", t = now - 6 * 86400, endT = now - 1 * 86400, kind = "holiday", cal = true } }
+  c:SetForecast(ns.Predict(id, 7))
+  local m = c:MoveAt(now - 4 * 86400)
+  assert(m, "the dip is found")
+  assert(not m.cause, "an unrelated event named as the cause: " .. tostring(m.cause and m.cause.label))
+  ns.db.events[1].items = { id }                                     -- one that does move it
+  ns.ClearCache(); c:SetForecast(ns.Predict(id, 7))
+  m = c:MoveAt(now - 4 * 86400)
+  assert(m and m.cause and m.cause.label == "Call to Arms: Arathi Basin", "a related event is the cause")
+  ns.db.events, ns.db.signals = keepEv, keepSig
+  print("move causes: only related events: ok")
 end
 -- past prices file (no Battle.net keys needed) is merged once; chart window opens and follows
 do

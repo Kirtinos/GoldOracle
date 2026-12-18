@@ -486,14 +486,18 @@ function ns.Chart(parent, opts)
         end
       end
       -- calendar events in the window (the weekly reset is left out: it's every week)
+      -- only events that move this item: the rest are never shown or named as a cause
+      local function related(ev) return p.id and ns.EventAffects and ns.EventAffects(ev, p.id) end
       for _, ev in ipairs(series and {} or ns.db.events or {}) do
-        if ev.t >= t0 and ev.t <= t1 then
+        if not related(ev) then
+          -- skip
+        elseif ev.t >= t0 and ev.t <= t1 then
           local body = { ev.auto and "From a blue post" or (ev.kind == "holiday" and "From the in-game calendar" or "From your calendar") }
           if ev.line then body[#body + 1] = ev.line end
           local short = ev.name and (#ev.name > 14 and (ev.name:sub(1, 13) .. "…") or ev.name)
           marker(X(ev.t), H, "muted", date("%d %b", ev.t) .. ": " .. ev.name, body, ev.url, ev.name, short)
         end
-        if ev.t <= t1 and (ev.endT or ev.t) >= t0 and ev.t <= now then
+        if related(ev) and ev.t <= t1 and (ev.endT or ev.t) >= t0 and ev.t <= now then
           causes[#causes + 1] = { t = ev.t, endT = ev.endT, role = "muted", label = ev.name, why = ev.name }
         end
       end
@@ -1228,7 +1232,7 @@ local function fillMoment(p, pt)
     end
   end
   for _, ev in ipairs(ns.db.events or {}) do
-    if n < 3 and ev.t - DAY <= t and (ev.endT or ev.t) + DAY >= t then
+    if n < 3 and ev.t - DAY <= t and (ev.endT or ev.t) + DAY >= t and ns.EventAffects and ns.EventAffects(ev, p.id) then
       n = n + 1
       row(date("%b %d", ev.t), "muted", ev.name .. (ev.endT and (C.muted .. " · until " .. date("%b %d", ev.endT) .. "|r") or ""))
     end
