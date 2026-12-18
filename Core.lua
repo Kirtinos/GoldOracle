@@ -7,7 +7,8 @@ local DEFAULTS = {
   predLog = {}, grades = {}, weights = {}, chars = {}, alerts = {}, nprices = {}, snipeStats = {}, events = {},
   ledger = { events = {}, stock = {}, mailSeen = {} },
   money = { tx = {}, worth = {} },
-  opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7 },
+  opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7,
+    watchChat = true, watchSound = false },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
 ns.VERSION = "0.19.1"

@@ -56,7 +56,11 @@ end
 local CONTENT = { "opens", "open on", "will open", "arriv", "launch", "releas", "goes live", "go live", "begins",
   "will begin", "starts", "will start", "coming", "unlock", "available on", "available starting", "returns" }
 local SUPPLY_UP = { "more nodes", "additional nodes", "more herb", "more ore", "respawn faster", "faster respawn",
-  "increased spawn", "spawn more", "drop more", "increased drop", "more often", "easier", "doubled", "boosted" }
+  "increased spawn", "spawn more", "drop more", "increased drop", "more often", "easier", "doubled", "boosted",
+  "dropping from", "now drops", "now drop", "can drop from", "drops from random", "from random" }
+-- Wording that says a change is big (an item named with these gets a bigger effect).
+local STRONG = { "massive", "huge", "significant", "greatly", "drastically", "dramatically", "major", "doubled",
+  "tripled", "now drop", "dropping from", "from random", "no longer drop", "removed from", "can no longer" }
 local SUPPLY_DOWN = { "fewer", "reduced", "slower", "less often", "harder", "nerf",
   "lower population", "population reduc" }
 -- Words that only mean less supply when the sentence is about gathering or drops: "Removed two
@@ -132,13 +136,45 @@ function ns.ParseAnnouncement(text, src, t)
   if not zoneItems then buildZones() end
   ns.BuildNameIndex()
   local seen = {}
-  local function signal(id, dir, mag, why, line)
+  -- one signal per item and direction; a stronger one (an item named outright) replaces a weaker one
+  local function signal(id, dir, mag, why, line, conf, watch)
+    conf = conf or 0.4
     local key = id .. "|" .. dir
-    if seen[key] then return end
-    seen[key] = true
-    signals[#signals + 1] = { id = id, name = ns.ItemName(id) or ("item " .. id), dir = dir, mag = mag, conf = 0.4,
-      kind = "announce", reason = why, src = src or "blue post", t = t, line = sub(line, 1, 180) }
+    local old = seen[key]
+    -- only an item named outright replaces what's already there (a zone link beats a whole topic)
+    if old and (not watch or old.mag * old.conf >= mag * conf) then
+      if (old.line == nil or old.line == "") and line ~= "" then old.line = sub(line, 1, 180) end   -- quote the post, not its title
+      return
+    end
+    local sg = old or {}
+    sg.id, sg.name, sg.dir, sg.mag, sg.conf = id, ns.ItemName(id) or ("item " .. id), dir, mag, conf
+    sg.kind, sg.reason, sg.src, sg.t, sg.watch = "announce", why, src or "blue post", t, watch or nil
+    if line ~= "" or not sg.line then sg.line = sub(line, 1, 180) end
+    if not old then seen[key] = sg; signals[#signals + 1] = sg end
   end
+  -- An item named outright in a sentence (or the title) about a change in how easy it is to
+  -- get, or how much it's needed: sized by the wording, and watched (see Extra5.lua).
+  local function named(raw, inTitle)
+    local l = lower(raw)
+    if not ns.FindItems then return end
+    local hits = ns.FindItems(l)
+    if #hits == 0 then return end
+    local about = anyWord(l, RESOURCE)
+    local up = anyOf(l, SUPPLY_UP) or (about and find(l, "buff", 1, true) ~= nil)
+    local down = anyOf(l, SUPPLY_DOWN) or (about and anyOf(l, WEAK_DOWN)) or (about and find(l, "nerf", 1, true) ~= nil)
+    local demand = anyOf(l, DEMAND_UP)
+    local dir, what
+    if up and not down then dir, what = -1, "easier to get, more supply"
+    elseif down and not up then dir, what = 1, "harder to get, less supply"
+    elseif demand then dir, what = 1, "new uses, more demand" end
+    if not dir then return end
+    local mag = anyOf(l, STRONG) and 0.25 or 0.15
+    if inTitle then mag = mag + 0.05 end
+    for _, h in ipairs(hits) do
+      if h.id then signal(h.id, dir, mag, "blue post: " .. what .. " (named in the post)", inTitle and "" or raw, 0.6, true) end
+    end
+  end
+  if src and src ~= "" then named(src, true) end
 
   for _, raw in ipairs(ns.SplitSentences(text)) do
     local l = lower(raw)
@@ -181,7 +217,9 @@ function ns.ParseAnnouncement(text, src, t)
           end
         end
       end
-      -- 3. topics -> item signals
+      -- 3. items named outright: bigger and watched
+      named(raw, false)
+      -- 4. topics -> item signals (a named item keeps its bigger signal)
       for _, tp in ipairs(topics) do
         local dir, mag, why
         if tp.event and content then dir, mag, why = 1, 0.06, tp.label .. " coming: more demand"

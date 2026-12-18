@@ -41,7 +41,7 @@ function ns.OnModulesChanged()
 end
 
 -- Settings dialog: appearance + optional modules --------------------------------------
-local dlg, toggles, fsText, scText, themeCards, fontSeg
+local dlg, toggles, fsText, scText, themeCards, fontSeg, watchChat, watchSound
 function ns.RefreshModulesUI()
   if not dlg then return end
   local o = ns.db.opts
@@ -50,6 +50,7 @@ function ns.RefreshModulesUI()
   scText:SetText(string.format("%d%%", math.floor((o.scale or 1) * 100 + 0.5)))
   for k, c in pairs(themeCards) do c:SetSelected(k == (ns.Skin.key or "gold")) end
   fontSeg:Select(o.font or "arial")
+  if watchChat then watchChat:SetChecked(o.watchChat ~= false); watchSound:SetChecked(o.watchSound == true) end
 end
 
 -- Theme, font and window size apply at once; a new text size changes row spacing after /reload.
@@ -106,7 +107,7 @@ end
 
 function ns.ToggleModules()
   if not dlg then
-    dlg = ns.DialogFrame("GoldOracleModules", 640, 210 + 154 + #ns.Modules * 62, "Settings")
+    dlg = ns.DialogFrame("GoldOracleModules", 640, 210 + 154 + #ns.Modules * 62 + 96, "Settings")
     local L = 18
     local y = -60
     ns.Section(dlg, "Appearance", L, y)
@@ -154,6 +155,21 @@ function ns.ToggleModules()
       d:SetJustifyH("LEFT"); d:SetWordWrap(false); d:SetText(m.desc)
       toggles[i] = tg
     end
+    y = y - #ns.Modules * 62 - 8
+
+    -- Items named in a blue post or Wowhead article: what to do when they start moving as said
+    ns.Section(dlg, "When a post comes true", L, y)
+    y = y - 26
+    local row = ns.Panel(dlg, { radius = 12 })
+    row:SetPoint("TOPLEFT", L, y); row:SetPoint("TOPRIGHT", dlg, "TOPRIGHT", -L, y); row:SetHeight(54)
+    watchChat = ns.Toggle(row, function(on) ns.db.opts.watchChat = on end)
+    watchChat:SetPoint("LEFT", 14, 0)
+    local n1 = ns.Text(row, "GoldOracleFont_Header"); n1:SetPoint("LEFT", watchChat, "RIGHT", 10, 0); n1:SetText("Chat message")
+    watchSound = ns.Toggle(row, function(on) ns.db.opts.watchSound = on end)
+    watchSound:SetPoint("LEFT", 230, 0)
+    local n2 = ns.Text(row, "GoldOracleFont_Header"); n2:SetPoint("LEFT", watchSound, "RIGHT", 10, 0); n2:SetText("Sound")
+    local d = ns.Text(row, "GoldOracleFont_Muted"); d:SetPoint("RIGHT", -14, 0); d:SetJustifyH("RIGHT")
+    d:SetText("an item named in a post moves 5% the way it said")
 
     -- Credit for the month of past prices the companion imports once
     local credit = CreateFrame("Button", nil, dlg)

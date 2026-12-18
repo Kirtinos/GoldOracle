@@ -904,6 +904,51 @@ do
   ns.db.signals = keep
   print("today's posts check: ok")
 end
+-- blue posts: an item named outright gets a bigger effect than the topic's other items, and is watched
+do
+  local keepSig, keepClock = ns.db.signals, ns.clock
+  local now = ns.Now()
+  local title = "Wowhead: Massive Buffs to Herbalism in WoW: Forever - Black Lotus from Random Flowers"
+  local text = "Herbalism has just received a massive buff, as Black Lotus is dropping from random flowers and nodes are granting more herbs!"
+  local sigs = ns.ParseAnnouncement(text, title, now - 3600)
+  local lotus, sungrass
+  for _, x in ipairs(sigs) do
+    if x.id == 13468 then lotus = x end
+    if x.id == 8838 then sungrass = x end
+  end
+  assert(lotus and lotus.dir == -1 and lotus.watch, "Black Lotus named: watched, more supply")
+  assert(lotus.mag * lotus.conf >= 0.15, "named + strong + in title: big effect, got " .. lotus.mag * lotus.conf)
+  assert(lotus.line and lotus.line:find("random flowers", 1, true), "quotes the sentence, not the title")
+  assert(not sungrass or (not sungrass.watch and sungrass.mag * sungrass.conf < 0.05), "other herbs keep the small nudge")
+  assert(#ns.ParseAnnouncement("Black Lotus is a herb.", "Herbalism notes", now) == 0, "a name with no change says nothing")
+
+  -- watched: 5% the predicted way within a day doubles it; after a day it locks at that size
+  ns.db.signals = { lotus }
+  lotus.t = now - 3600
+  ns.db.prices[13468] = { { now - 3700, 100000 }, { now - 60, 98000 } }
+  ns.UpdateWatched(now)
+  assert(not lotus.boost, "2% isn't enough")
+  ns.ClearCache()
+  local before = ns.Predict(13468, 7).pct
+  ns.db.prices[13468][3] = { now, 93000 }                              -- down 7%, as the post said
+  local printed = {}
+  local p0 = ns.Print; ns.Print = function(m) printed[#printed + 1] = m end
+  ns.UpdateWatched(now)
+  ns.Print = p0
+  assert(lotus.boost == 2, "confirmed: doubled")
+  assert(printed[1] and printed[1]:find("Black Lotus", 1, true), "chat message on by default")
+  ns.db.opts.watchChat = false
+  local mag = lotus.mag
+  ns.clock = function() return now + 2 * 86400 end
+  ns.UpdateWatched(now + 2 * 86400)
+  assert(lotus.locked and not lotus.boost and math.abs(lotus.mag - mag * 2) < 1e-9, "locked in at the doubled size")
+  ns.UpdateWatched(now + 3 * 86400)
+  assert(math.abs(lotus.mag - mag * 2) < 1e-9, "no more doubling after the lock")
+  ns.clock, ns.db.signals, ns.db.opts.watchChat = keepClock, keepSig, nil
+  ns.ClearCache()
+  assert(before < 0, "Black Lotus forecast to fall")
+  print("watched posts check: ok")
+end
 -- past prices file (no Battle.net keys needed) is merged once; chart window opens and follows
 do
   local id, now = 13467, ns.Now()

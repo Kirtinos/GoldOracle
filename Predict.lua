@@ -52,7 +52,7 @@ end
 
 local function signalValue(s, now)
   local ageDays = max(0, now - (s.t or now)) / 86400
-  return s.dir * s.mag * s.conf * (0.5 ^ (ageDays / HALF_LIFE_DAYS))
+  return s.dir * s.mag * (s.boost or 1) * s.conf * (0.5 ^ (ageDays / HALF_LIFE_DAYS))
 end
 
 -- Sum of direct signals for an item; `onlyKinds` filters by kind when given.
@@ -161,7 +161,7 @@ local function predict(id, horizon)
       -- that price, the effect just fades with age.
       local p0 = cur and s.t and s.t < now - 6 * 3600 and ns.PriceAt and ns.PriceAt(id, s.t, 24 * 3600)
       if p0 and p0 > 0 then
-        local full = s.dir * s.mag * s.conf
+        local full = s.dir * s.mag * (s.boost or 1) * s.conf
         local moved = cur / p0 - 1
         if moved * full > 0 then
           local left = (abs(moved) >= abs(full)) and 0 or (full - moved)

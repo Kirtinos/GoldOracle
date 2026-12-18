@@ -124,6 +124,8 @@ local function findItems(l)
   return hits
 end
 
+ns.FindItems = findItems   -- item names in a lower-case text, with their positions
+
 local function itemCat(hit)
   local info = hit.id and ns.Items[hit.id]
   return info and info.cat
