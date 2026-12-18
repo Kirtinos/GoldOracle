@@ -246,7 +246,7 @@ local function rows()
     local it = items[i]
     it.name = it.name or nameOf(it.id)
     if not it.name then it.name = knownName(it.id); if not it.name then ns.AskName(it.id) end end   -- shown: ask now
-    local tracked = ns.db.watch[it.id] or (m.items and m.items[it.id])
+    local tracked = ns.db.watch[it.id]          -- only what you chose to track
     out[i] = { key = it.id, itemID = it.id, title = it.name, cols = {
       name = it.name or (c.muted .. "item " .. it.id .. " (loading name…)|r"),
       price = it.price and ns.Money(it.price) or (c.muted .. "-|r"),
