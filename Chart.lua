@@ -45,6 +45,13 @@ local function shortMoney(c)
   return string.format("%dc", floor(c + 0.5))
 end
 ns.ShortMoney = shortMoney
+-- A big move in words: "8s to 25s" (and "x3" when it more than doubled).
+function ns.MoveText(m)
+  local from, to = m.base or m.from[2], m.to[2]
+  local t = shortMoney(from) .. " to " .. shortMoney(to)
+  if from > 0 and to / from >= 2 then t = t .. string.format(" (x%.0f)", to / from) end
+  return t
+end
 
 -- A small rounded label (pill): price on the axis, "now", the forecast's end.
 local function makePill(parent)
@@ -435,7 +442,7 @@ function ns.Chart(parent, opts)
         local endDot = self.endDot
         endDot.dot:SetRole(role)
         endDot:ClearAllPoints(); endDot:SetPoint("CENTER", self.plot, "BOTTOMLEFT", ex, Y(p.target)); endDot:Show()
-        pill(string.format("%s · %+.0f%%", shortMoney(p.target), (p.pct or 0) * 100), "TOPRIGHT", ex - 4, Y(p.target) - 8,
+        pill(string.format("%s in %d days", shortMoney(p.target), p.horizon or 7), "TOPRIGHT", ex - 4, Y(p.target) - 8,
           { fc[1] * 0.45, fc[2] * 0.25, fc[3] * 0.2, 0.55 }, role, { fc[1], fc[2], fc[3], 0.6 })
       elseif self.endDot then
         self.endDot:Hide()
@@ -545,6 +552,7 @@ function ns.Chart(parent, opts)
         end
         return pts[#pts][2]
       end
+      local placed = {}
       for i = 1, min(3, #moves) do
         local m = moves[i]
         if abs(m.pct) >= TH then
@@ -565,7 +573,9 @@ function ns.Chart(parent, opts)
             local base = priceAt(best.t)
             if base > 0 then m.pct = m.to[2] / base - 1 end
           end
-          local text = string.format("%+.0f%%", m.pct * 100)
+          -- plain prices read better than percentages: "8s to 25s", not "+216%"
+          m.base = m.to[2] / (1 + m.pct)
+          local text = ns.MoveText(m)
           if best then
             -- a soft band from the cause to the peak or dip ties the two together
             local ex = X(max(t0, best.t))
@@ -574,20 +584,30 @@ function ns.Chart(parent, opts)
             if #name > 16 then name = name:sub(1, 15) .. "…" end
             text = text .. " · " .. name
           end
-          if highPt and highPt == m.to and highFs then              -- the pill replaces "high ..."
-            highFs:SetText(""); text = ns.Money(m.to[2]) .. " · " .. text
-          end
+          if highPt and highPt == m.to and highFs then highFs:SetText("") end   -- the pill shows the high already
           -- above a peak / below a dip; beside it when that would hit the flags or the bottom
           local fill, border = { rc[1], rc[2], rc[3], 0.16 }, { rc[1], rc[2], rc[3], 0.55 }
           local px = max(60, min(W - 60, mx))
-          if m.dir > 0 and my + 34 < H - 22 then
-            pill(text, "BOTTOM", px, my + 10, fill, role, border)
-          elseif m.dir < 0 and my - 34 > 24 then
-            pill(text, "TOP", px, my - 10, fill, role, border)
-          elseif mx < W - 170 then
-            pill(text, "LEFT", mx + 12, my, fill, role, border)
+          local point, ax, ay
+          if m.dir > 0 and my + 34 < H - 22 then point, ax, ay = "BOTTOM", px, my + 10
+          elseif m.dir < 0 and my - 34 > 24 then point, ax, ay = "TOP", px, my - 10
+          elseif mx < W - 170 then point, ax, ay = "LEFT", mx + 12, my
+          else point, ax, ay = "RIGHT", mx - 12, my end
+          local p = pill(text, point, ax, ay, fill, role, border)
+          -- the box it takes; a smaller move whose pill would sit on a bigger one's is left unlabelled
+          local w, h = (p.GetWidth and p:GetWidth() or 0), (p.GetHeight and p:GetHeight() or 0)
+          if not w or w < 10 then w = #text * 6 + 20 end
+          if not h or h < 10 then h = 20 end
+          local x0 = (point == "LEFT") and ax or (point == "RIGHT" and ax - w or ax - w / 2)
+          local y0 = (point == "BOTTOM") and ay or (point == "TOP" and ay - h or ay - h / 2)
+          local hit = false
+          for _, r in ipairs(placed) do
+            if x0 < r[3] + 4 and x0 + w > r[1] - 4 and y0 < r[4] + 3 and y0 + h > r[2] - 3 then hit = true end
+          end
+          if hit then
+            p:Hide(); c.usedPills = c.usedPills - 1
           else
-            pill(text, "RIGHT", mx - 12, my, fill, role, border)
+            placed[#placed + 1] = { x0, y0, x0 + w, y0 + h }
           end
           st.moves[#st.moves + 1] = m
         end
@@ -742,8 +762,8 @@ function ns.Chart(parent, opts)
       if best[3] then lines[#lines + 1] = M .. "listed|r  " .. ns.C.text .. best[3] .. "|r" end
       for _, m in ipairs(st.moves or {}) do
         if m.to == best then
-          lines[#lines + 1] = string.format("%s%s|r %s%+.0f%% since %s|r", M, m.dir > 0 and "rise" or "fall",
-            m.dir > 0 and ns.C.good or ns.C.bad, m.pct * 100, date("%d %b", m.cause and m.cause.t > m.from[1] and m.cause.t or m.from[1]))
+          lines[#lines + 1] = string.format("%s%s|r %s%s|r %ssince %s|r", M, m.dir > 0 and "rose" or "fell",
+            m.dir > 0 and ns.C.good or ns.C.bad, ns.MoveText(m), M, date("%d %b", m.cause and m.cause.t > m.from[1] and m.cause.t or m.from[1]))
           if m.cause then
             local why = m.cause.why or m.cause.label
             if #why > 46 then why = why:sub(1, 45) .. "…" end
@@ -1210,9 +1230,9 @@ local function fillMoment(p, pt)
     if why and #why > 60 then why = why:sub(1, 59) .. "…" end
     local full = m.cause and ((m.cause.why or m.cause.label) .. (m.cause.line and ("\n\n" .. C.muted .. "“" .. m.cause.line .. "”|r") or "")
       .. (m.cause.src and ("\n" .. C.muted .. m.cause.src .. "|r") or "")) or nil
-    row(m.dir > 0 and "rise" or "fall", m.dir > 0 and "good" or "bad", string.format("%s%+.0f%%|r %s", m.dir > 0 and C.good or C.bad,
-      m.pct * 100, why and ("likely: " .. why) or (C.muted .. "no hotfix or event found for it|r")), full,
-      string.format("%+.0f%% %s · likely cause", m.pct * 100, m.dir > 0 and "rise" or "fall"))
+    row(m.dir > 0 and "rose" or "fell", m.dir > 0 and "good" or "bad", string.format("%s%s|r %s", m.dir > 0 and C.good or C.bad,
+      ns.MoveText(m), why and ("likely: " .. why) or (C.muted .. "no hotfix or event found for it|r")), full,
+      string.format("%s %s · likely cause", m.dir > 0 and "Rose" or "Fell", ns.MoveText(m)))
   end
   local before = win.chart:PriceAt(t - 86400)
   pctRow("24 h", pt[2], before and before[2], C.muted .. "since the day before|r")

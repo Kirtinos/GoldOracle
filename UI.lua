@@ -454,12 +454,11 @@ function ns.RefreshUI()
     if sortDesc then return sorter(a, b) else return sorter(b, a) end
   end)
   -- New posts: items touched by a post in the last 7 days, newest post first
-  local posts, nPosts, nToday = {}, 0, 0
+  local posts, nPosts = {}, 0
   for _, p in ipairs(all) do
     local ps = ns.PostSignals(p.id)
     if ps[1] then
       posts[p.id] = ps; nPosts = nPosts + 1
-      if ps[1].t and ns.Now() - ps[1].t < 86400 then nToday = nToday + 1 end
     end
   end
   local counts = { all = #all, BUY = nb, SELL = ns_, posts = nPosts }
@@ -524,7 +523,10 @@ function ns.RefreshUI()
   else
     parts[#parts + 1] = { dot = "warn", text = "No market data yet" }
   end
-  parts[#parts + 1] = { dot = "link", text = nToday .. (nToday == 1 and " new post today" or " new posts today") }
+  local today = ns.TodayPosts()
+  parts[#parts + 1] = { dot = "link", text = ns.TodayPostsTitle(today),
+    hover = function() return ns.TodayPostsTitle(), ns.TodayPostsText() .. "\n\n|cff9a9080Click to keep this open.|r" end,
+    click = ns.ShowTodayPosts }
   local now = ns.Now()
   for _, ev in ipairs(ns.db.events or {}) do
     if ev.endT and ev.t <= now and ev.endT >= now then

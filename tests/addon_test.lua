@@ -718,7 +718,7 @@ do
   -- pretend 0.13.0 had read this post whole and dated everything Dec 14
   ns.db.newsSeen["post:us-2403040-23"] = true
   table.insert(ns.db.signals, { name = "Dreamfoil", id = 13463, kind = "craft", dir = -1, mag = 0.2, conf = 0.75,
-    reason = "old", src = post.title, url = post.url, t = time({ year = 2026, month = 12, day = 14, hour = 12 }) })
+    mag = 0.1, conf = 0.5, reason = "old", src = post.title, url = post.url, t = time({ year = 2026, month = 12, day = 14, hour = 12 }) })
   GoldOracle_ExternalNews = { generated = 3, posts = { post } }
   ns.ProcessExternalNews()
   assert(count("craft", "Dreamfoil", "2026-12-14") == 0, "wrongly dated signal not removed")
@@ -878,6 +878,32 @@ do
   ns.db.events, ns.db.signals = keepEv, keepSig
   print("move causes: only related events: ok")
 end
+-- footer: today's posts, one per post (not per item); hover text and a window that stays
+do
+  local now, keep = ns.Now(), ns.db.signals
+  ns.db.signals = {
+    { id = 13463, name = "Dreamfoil", kind = "announce", dir = -1, mag = 0.1, conf = 0.5, reason = "easier to get", src = "Herbalism changes", url = "https://example.invalid/a", t = now - 3600 },
+    { id = 13464, name = "Golden Sansam", kind = "announce", dir = -1, mag = 0.1, conf = 0.5, reason = "easier to get", src = "Herbalism changes", url = "https://example.invalid/a", t = now - 3600 },
+    { id = 13510, name = "Flask of the Titans", kind = "craft", dir = 1, mag = 0.1, conf = 0.5, reason = "needs more", src = "2026-12-18 hotfix", t = now - 7200 },
+    { id = 8846, name = "Gromsblood", kind = "craft", dir = 1, mag = 0.1, conf = 0.5, reason = "old", src = "old hotfix", t = now - 3 * 86400 },
+    { id = 13467, name = "Icecap", kind = "vendor", dir = 1, mag = 0.1, conf = 0.5, reason = "seen", src = "seen in game", t = now - 60 },
+  }
+  local posts = ns.TodayPosts()
+  assert(#posts == 2, "two posts today, got " .. #posts)
+  assert(posts[1].title == "Herbalism changes" and #posts[1].items == 2, "a post groups its items")
+  assert(ns.TodayPostsTitle(posts) == "2 new posts today", ns.TodayPostsTitle(posts))
+  local txt = ns.TodayPostsText(posts)
+  assert(txt:find("Herbalism changes", 1, true) and txt:find("Flask of the Titans", 1, true), "hover text names posts and items")
+  assert(not txt:find("Gromsblood", 1, true) and not txt:find("Icecap", 1, true), "old posts and own scans left out")
+  ns.ShowPane("forecast"); ns.RefreshUI()
+  ns.ShowTodayPosts()
+  local w = ns.TodayPostsWindow()
+  assert(w:IsShown() and w.cards[1]:IsShown() and w.cards[2]:IsShown(), "window shows both posts")
+  assert(w.cards[1].link.url == "https://example.invalid/a" and type(w.cards[2].link.url) ~= "string", "copy link only where there is one: " .. tostring(w.cards[1].link.url))
+  w:Hide()
+  ns.db.signals = keep
+  print("today's posts check: ok")
+end
 -- past prices file (no Battle.net keys needed) is merged once; chart window opens and follows
 do
   local id, now = 13467, ns.Now()
@@ -918,7 +944,7 @@ do
     { id = 13463, name = "Dreamfoil", kind = "craft", dir = -1, mag = 0.1, conf = 0.7, reason = "recipes need less of it", src = "2026-12-11 hotfix", t = now - 4 * 86400 },
     { id = 13510, name = "Flask of the Titans", kind = "announce", dir = 1, mag = 0.05, conf = 0.4, reason = "blue post: Blackwing Lair coming", src = "Forever roadmap", t = now - 3600 },
     { id = 8846, name = "Gromsblood", kind = "drop", dir = 1, mag = 0.1, conf = 0.7, reason = "old news", src = "old", t = now - 20 * 86400 },
-    { id = 13467, name = "Icecap", kind = "vendor", dir = 1, mag = 0.1, conf = 0.9, reason = "seen", src = "seen in game", t = now - 3600 },
+    { id = 13467, name = "Icecap", kind = "vendor", dir = 1, mag = 0.1, conf = 0.9, mag = 0.1, conf = 0.5, reason = "seen", src = "seen in game", t = now - 3600 },
   }
   ns.ShowPane("forecast")
   ns.SetForecastFilter("posts")

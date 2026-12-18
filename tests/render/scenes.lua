@@ -180,6 +180,27 @@ DUMP(OUT .. "/flip-mine" .. suffix .. ".json", { GoldOracleFlip })
 GoldOracleFlip:Hide()
 ns.ShowPane("forecast"); ns.RefreshUI()
 DUMP(OUT .. "/forecast-hours" .. suffix .. ".json", { GoldOracleFrame })
+-- footer: hover "new posts today", then the window that stays
+do
+  table.insert(ns.db.signals, { id = 13463, name = "Dreamfoil", kind = "announce", dir = -1, mag = 0.1, conf = 0.5,
+    reason = "easier to get, more supply", src = "Herbalism changes coming", url = "https://example.invalid/herb",
+    line = "Herb nodes will respawn faster in all level 50+ zones.", t = now - 2 * 3600 })
+  table.insert(ns.db.signals, { id = 13464, name = "Golden Sansam", kind = "announce", dir = -1, mag = 0.1, conf = 0.5,
+    reason = "easier to get, more supply", src = "Herbalism changes coming", url = "https://example.invalid/herb", t = now - 2 * 3600 })
+  table.insert(ns.db.signals, { id = 13510, name = "Flask of the Titans", kind = "craft", dir = 1, mag = 0.1, conf = 0.6,
+    reason = "recipe now needs more Stonescale Oil", src = "2026-12-18 hotfix", t = now - 5 * 3600 })
+  ns.ClearCache(); ns.RefreshUI(); SETTLE()
+  local part
+  for _, p in ipairs(GoldOracleFrame.footer.parts) do if p.hit and p.hit:IsShown() then part = p end end
+  if part then
+    part.hit:GetScript("OnEnter")(part.hit); SETTLE()
+    DUMP(OUT .. "/posts-hover" .. suffix .. ".json", { GoldOracleFrame, GoldOracleTextPopup })
+    GoldOracleTextPopup:Hide()
+  end
+  ns.ShowTodayPosts(); SETTLE()
+  DUMP(OUT .. "/posts-window" .. suffix .. ".json", { GoldOracleTodayPosts })
+  GoldOracleTodayPosts:Hide()
+end
 for _, p in pairs(ns.panes) do p:Hide() end
 -- dialogs
 ns.ToggleModules(); DUMP(OUT .. "/settings" .. suffix .. ".json", { GoldOracleModules }); ns.ToggleModules()

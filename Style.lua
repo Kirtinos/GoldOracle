@@ -1097,7 +1097,10 @@ end
 -- Badge row: a coloured pill and a line of text (the reasons under a forecast, deal notes).
 -- A small window with the whole of a long text, next to the row you're hovering.
 local popup
-function ns.TextPopup(anchor, title, text)
+function ns.HideTextPopup() if popup then popup:Hide() end end
+
+-- where = "above": over the anchor (for the footer); otherwise beside it.
+function ns.TextPopup(anchor, title, text, where)
   if not popup then
     popup = CreateFrame("Frame", "GoldOracleTextPopup", UIParent)
     popup:SetFrameStrata("TOOLTIP"); popup:SetClampedToScreen(true); popup:EnableMouse(true)
@@ -1131,7 +1134,8 @@ function ns.TextPopup(anchor, title, text)
   popup:ClearAllPoints()
   local x = anchor and anchor.GetCenter and anchor:GetCenter()
   local sw = UIParent and UIParent:GetWidth() or 1920
-  if x and x > sw / 2 then popup:SetPoint("TOPRIGHT", anchor, "TOPLEFT", -8, 6)
+  if where == "above" then popup:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", -6, 10)
+  elseif x and x > sw / 2 then popup:SetPoint("TOPRIGHT", anchor, "TOPLEFT", -8, 6)
   else popup:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 8, 6) end
   popup:Show()
   if popup.Raise then popup:Raise() end
@@ -1269,9 +1273,33 @@ function ns.Footer(win)
         p.dot:Hide()
       end
       p.text:ClearAllPoints(); p.text:SetPoint("LEFT", x, 0); p.text:SetText(it.text or ""); p.text:Show()
+      -- a part can show more on hover (it.hover returns title, text) and open something on click
+      if it.hover or it.click then
+        if not p.hit then
+          p.hit = CreateFrame("Button", nil, self)
+          p.hit:SetScript("OnEnter", function(h)
+            if h.hover then local t, body = h.hover(); ns.TextPopup(h, t, body, "above") end
+            if not h.color then h.color = { p.text:GetTextColor() } end
+            p.text:SetTextColor(1, 0.86, 0.45)
+          end)
+          p.hit:SetScript("OnLeave", function(h)
+            if ns.HideTextPopup then ns.HideTextPopup() end
+            if h.color and h.color[1] then p.text:SetTextColor(unpack(h.color)) end
+          end)
+          p.hit:SetScript("OnClick", function(h) if ns.HideTextPopup then ns.HideTextPopup() end; if h.click then h.click() end end)
+        end
+        p.hit.hover, p.hit.click = it.hover, it.click
+        p.hit:ClearAllPoints()
+        p.hit:SetPoint("LEFT", it.dot and p.dot or p.text, "LEFT", -2, 0)
+        p.hit:SetPoint("RIGHT", p.text, "RIGHT", 2, 0); p.hit:SetHeight(18); p.hit:Show()
+      elseif p.hit then
+        p.hit:Hide()
+      end
       x = x + p.text:GetStringWidth() + 18
     end
-    for i = #(items or {}) + 1, #self.parts do self.parts[i].dot:Hide(); self.parts[i].text:Hide() end
+    for i = #(items or {}) + 1, #self.parts do
+      local p = self.parts[i]; p.dot:Hide(); p.text:Hide(); if p.hit then p.hit:Hide() end
+    end
     self.right:SetText(right or "")
   end
   return f
