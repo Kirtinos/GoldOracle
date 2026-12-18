@@ -1382,7 +1382,14 @@ end
 function ns.DialogFrame(name, w, h, title, strata)
   local f = CreateFrame("Frame", name, UIParent)
   f:SetSize(w, h); f:SetPoint("CENTER")
-  ns.Focusable(f)                -- (strata is kept for old callers; the focus system decides)
+  if strata then
+    -- a small box that must sit above everything (the copy-link box): its own fixed layer
+    f:SetFrameStrata(strata)
+    if f.SetFixedFrameStrata then f:SetFixedFrameStrata(true) end
+    f:HookScript("OnShow", function(self) self:Raise() end)
+  else
+    ns.Focusable(f)              -- windows: the one you click comes to the front
+  end
   f:SetClampedToScreen(true)
   f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart", f.StartMoving); f:SetScript("OnDragStop", f.StopMovingOrSizing)

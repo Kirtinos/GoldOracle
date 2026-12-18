@@ -763,7 +763,7 @@ local linkBox
 function ns.ShowLink(url, label)
   if not url then return end
   if not linkBox then
-    local f = ns.DialogFrame("GoldOracleLinkBox", 540, 136, "", "FULLSCREEN_DIALOG")
+    local f = ns.DialogFrame("GoldOracleLinkBox", 540, 136, "", "TOOLTIP")    -- above every window
     f:ClearAllPoints(); f:SetPoint("CENTER", 0, 120)
     f.title:SetFontObject("GoldOracleFont_Title")
     f.title:SetPoint("RIGHT", f.close, "LEFT", -10, 0); f.title:SetJustifyH("LEFT")
@@ -781,6 +781,6 @@ function ns.ShowLink(url, label)
   linkBox.url = url
   linkBox.title:SetText(label)
   linkBox.eb:SetText(url)
-  linkBox:Show()
+  linkBox:Show(); linkBox:Raise()          -- also when it was already open behind something
   linkBox.eb:SetFocus(); linkBox.eb:HighlightText()
 end
