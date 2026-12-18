@@ -1072,11 +1072,15 @@ function ns.Tile(parent, x, y, w, label, colorKey, h)
   function t:SetSpark(vals, role)
     if not self.spark then self.spark = {} end
     for _, l in ipairs(self.spark) do l:Hide() end
-    if not vals or #vals < 2 then return end
     local lo, hi = math.huge, -math.huge
-    for _, v in ipairs(vals) do lo = min(lo, v); hi = max(hi, v) end
-    if hi - lo < 1e-9 then hi = lo + 1 end
-    local W2, H2, n = 56, 22, #vals
+    for _, v in ipairs(vals or {}) do lo = min(lo, v); hi = max(hi, v) end
+    -- nothing to show (no data, or a flat line): no little graph at all
+    if not vals or #vals < 2 or hi - lo < 1e-9 then
+      self.value:SetPoint("TOPRIGHT", -12, -25)
+      return
+    end
+    -- under the label (it used to sit on top of long labels), to the right of the value
+    local W2, H2, n, TOP = 56, 20, #vals, -30
     for i = 2, n do
       local l = self.spark[i - 1]
       if not l then
@@ -1086,8 +1090,8 @@ function ns.Tile(parent, x, y, w, label, colorKey, h)
       l:SetColorTexture(c[1], c[2], c[3], 1)
       local x1, x2 = (i - 2) / (n - 1) * W2, (i - 1) / (n - 1) * W2
       local y1, y2 = (vals[i - 1] - lo) / (hi - lo) * H2, (vals[i] - lo) / (hi - lo) * H2
-      l:SetStartPoint("TOPRIGHT", self, -12 - W2 + x1, -12 - H2 + y1)
-      l:SetEndPoint("TOPRIGHT", self, -12 - W2 + x2, -12 - H2 + y2)
+      l:SetStartPoint("TOPRIGHT", self, -12 - W2 + x1, TOP - H2 + y1)
+      l:SetEndPoint("TOPRIGHT", self, -12 - W2 + x2, TOP - H2 + y2)
       l:Show()
     end
     self.value:SetPoint("TOPRIGHT", -12 - W2 - 6, -25)

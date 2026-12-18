@@ -376,6 +376,19 @@ local function worthPoints(who)
   return pts
 end
 
+-- Older versions saved 0 gold at logout, so the record has sudden one-point drops that
+-- never happened. Drop a point that's under a quarter of both its neighbours.
+local function noFakeDips(pts)
+  local out = {}
+  for i, p in ipairs(pts) do
+    local a, b = pts[i - 1], pts[i + 1]
+    if not (a and b and p[2] < a[2] * 0.25 and p[2] < b[2] * 0.25) then out[#out + 1] = p end
+  end
+  return out
+end
+local rawWorth = worthPoints
+worthPoints = function(who) return noFakeDips(rawWorth(who)) end
+
 ns.WorthPoints = worthPoints
 
 local function classColor(cls)
@@ -613,7 +626,7 @@ local function dailyIn(days)
   local now = ns.Now()
   local vals = {}
   for i = 1, days do vals[i] = 0 end
-  for _, x in ipairs(ns.MoneyTransactions(now - days * 86400)) do
+  for _, x in ipairs(ns.MoneyTransactions(now - days * 86400, worthChar())) do
     if x.amt > 0 then
       local i = days - math.floor((now - x.t) / 86400)
       if vals[i] then vals[i] = vals[i] + x.amt end
@@ -666,6 +679,7 @@ function ns.RefreshLedgerUI()
   local pts = worthPoints(who)
   local spark = {}
   for i = math.max(1, #pts - 7), #pts do spark[#spark + 1] = pts[i][2] end
+  if #pts < 2 or wv <= 0 then spark = nil end               -- no history: no graph
   tiles.worth:SetSpark(spark, "accent")
   ns.SetTip(tiles.worth, "Net worth", "Click to show one character or all of them.")
   periodSeg:Select(range or "all")
