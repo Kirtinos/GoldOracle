@@ -82,6 +82,9 @@ def store(db, snap, keep_ids):
     ts = int(snap["ts"])
     sold_items = {(h, i) for h, i, _, _ in snap.get("sold", [])}
     db.executemany("INSERT INTO sold VALUES (?,?,?,?,?)", [(ts, h, i, q, v) for h, i, q, v in snap.get("sold", [])])
+    import fetch_auctions as fa      # here: fetch_auctions imports this module
+    for h, gap in snap.get("cover", []):
+        fa.add_cover(db, h, ts, gap)
     db.executemany("INSERT INTO snap VALUES (?,?,?,?,?,?,?)", [
         (ts, h, i, mn, mk, q, n) for h, i, mn, mk, q, n in snap.get("snap", [])
         if i in keep_ids or (h, i) in sold_items])

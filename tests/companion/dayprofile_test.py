@@ -55,6 +55,7 @@ fa.DATA_DIR = tmp
 db4 = fa.open_db()
 fa.store_latest(db4, "113", [(2589, 120, 40), (3825, 900, 5), (999, 50, 0)], NOW - 600)
 db4.execute("INSERT INTO sold VALUES (?,?,?,?,?)", (NOW - 3600, "113", 3825, 7, 6300))
+fa.add_cover(db4, "113", NOW - 3600, 3600)                       # sales were measured for that hour
 fa.store_latest(db4, "113", [(2589, 999, 1)], NOW - 7200)        # older snapshot: ignored
 cfg = {"region": "eu", "faction": "Horde", "addon_dir": tmp, "wtf_dir": tmp, "model": False}
 fa.export(db4, cfg, "113", None, {}, NOW)
@@ -77,3 +78,19 @@ third = [(11, 50, 5, 100, "VERY_LONG"), (12, 50, 18, 110, "VERY_LONG"), (14, 50,
 _, sold, _ = fa.record_house(db5, "113", third, NOW + 3600, {50})
 assert sold == 22, sold             # 2 from a shrunk stack + 20 from a vanished LONG listing
 print("sales with changing IDs test: ok")
+
+# runs far apart (GitHub skips hours): 6 h apart only VERY_LONG listings that vanished count,
+# 13 h apart nothing is counted; and without measured hours there's no "sold in 24 h" at all
+fa.DATA_DIR = tempfile.mkdtemp()
+db6 = fa.open_db()
+T0 = NOW - 30 * 3600
+fa.record_house(db6, "113", [(1, 60, 10, 100, "VERY_LONG"), (2, 60, 10, 100, "LONG"), (3, 60, 10, 100, "VERY_LONG")], T0, {60})
+_, sold, gap = fa.record_house(db6, "113", [(3, 60, 4, 100, "VERY_LONG")], T0 + 6 * 3600, {60})
+assert sold == 16, sold              # 10 (VERY_LONG gone) + 6 (stack shrank); the LONG one may have expired
+_, sold, _ = fa.record_house(db6, "113", [], T0 + 19 * 3600, {60})
+assert sold == 0, sold               # 13 h gap: not measured
+assert fa.sales_cover(db6, "113", T0 + 19 * 3600) == 6 * 3600
+assert fa.sales_cover(db6, "113", T0 + 40 * 3600) == 0
+b = fa.item_block(db6, "113", 60, T0 + 40 * 3600)
+assert b is None or "s24" not in b, b
+print("sales across long gaps test: ok")

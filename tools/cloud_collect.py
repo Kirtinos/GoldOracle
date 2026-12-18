@@ -123,6 +123,8 @@ def collect(api, cfg, db, now=None):
         "names": names, "leads": [list(x) for x in leads],
         "snap": [list(r) for r in db.execute("SELECT house, item, minp, mkt, qty, n FROM snap WHERE ts=?", (now,))],
         "sold": [list(r) for r in db.execute("SELECT house, item, qty, value FROM sold WHERE ts=?", (now,))],
+        "cover": [list(r) for r in db.execute("SELECT house, gap FROM sales_cover WHERE ts=?", (now,))]
+                 if db.execute("SELECT name FROM sqlite_master WHERE name='sales_cover'").fetchone() else [],
     }
     # the state file only needs the listings (for next hour's sales) and the last run time
     db.execute("DELETE FROM snap"); db.execute("DELETE FROM sold"); db.commit()

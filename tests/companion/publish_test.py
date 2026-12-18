@@ -24,7 +24,8 @@ def snapshot(ts, price, sold):
     snap = {"v": 2, "ts": ts, "region": "eu", "rs": "1", "fac": "113", "neu": None, "facs": ["113"], "neus": ["2", "3"],
             "names": {"113": "Horde Auction House"}, "leads": [],
             "snap": [["113", 13463, price, price + 50, 400, 20], ["113", 3825, 900, 950, 5, 2], ["2", 13463, price + 9, price, 50, 3]],
-            "sold": [["113", 3825, sold, sold * 900], ["113", 13463, 3, 3 * price]]}
+            "sold": [["113", 3825, sold, sold * 900], ["113", 13463, 3, 3 * price]],
+            "cover": [["113", 3600]]}
     p = os.path.join(tmp, f"snap{ts}.json.gz")
     with gzip.open(p, "wt", encoding="utf-8") as fh:
         json.dump(snap, fh)

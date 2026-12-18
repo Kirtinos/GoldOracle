@@ -43,6 +43,23 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = common.DATA_DIR
 UA = "GoldOracle-market/0.3 (personal WoW addon helper)"
 LONG_LEFT = ("LONG", "VERY_LONG")      # listings that can't have expired within an hour
+# Snapshots further apart than SALES_GAP aren't compared at all. Between 2 h and that, only
+# listings that had 12 h or more left (VERY_LONG) count when they vanish: they can't have run out.
+SALES_GAP = 12 * 3600
+
+
+def add_cover(db, house, ts, gap):
+    """Remember that sales were measured for `gap` seconds before `ts` (see sales_cover)."""
+    db.execute("CREATE TABLE IF NOT EXISTS sales_cover (house TEXT, ts INTEGER, gap INTEGER)")
+    db.execute("INSERT INTO sales_cover VALUES (?,?,?)", (house, int(ts), int(gap)))
+    db.execute("DELETE FROM sales_cover WHERE ts < ?", (int(ts) - KEEP_DAYS * 86400,))
+
+
+def sales_cover(db, house, now, span=86400):
+    """Seconds of the last `span` in which sales were measured on a house (0 = no idea)."""
+    db.execute("CREATE TABLE IF NOT EXISTS sales_cover (house TEXT, ts INTEGER, gap INTEGER)")
+    rows = db.execute("SELECT ts, gap FROM sales_cover WHERE house=? AND ts>=?", (house, now - span)).fetchall()
+    return sum(min(g, t - (now - span)) for t, g in rows)
 KEEP_DAYS = 30                          # the model needs a few weeks of history
 TOP_EXTRA = 200                         # also export the 200 biggest sellers by gold
 
@@ -277,15 +294,18 @@ def record_house(db, house, listings, ts, keep_ids):
         cur[aid] = (iid, qty, unit, tl)
         per_item.setdefault(iid, []).append((qty, unit))
 
-    # Sales: listings that vanished with LONG/VERY_LONG time left, or commodity stacks that shrank.
+    # Sales: listings that vanished with enough time left that they can't have expired, or
+    # stacks that shrank. Close snapshots (under 2 h): LONG and VERY_LONG listings count; up to
+    # 12 h apart: only VERY_LONG ones (12 h+ left). Further apart: not measured at all.
     sold = {}
-    if gap is not None and gap < 3 * 3600:
+    left_ok = LONG_LEFT if (gap is not None and gap < 2 * 3600) else ("VERY_LONG",)
+    if gap is not None and gap < SALES_GAP:
         prev_by_item = {}
         for aid, iid, qty, unit, tl in db.execute("SELECT aid, item, qty, unit, tl FROM prev WHERE house=?", (house,)):
             prev_by_item.setdefault(iid, []).append((aid, qty, unit, tl))
         for iid, rows in prev_by_item.items():
             kept = sum(1 for r in rows if r[0] in cur)
-            if len(rows) >= 3 and kept < 0.3 * len(rows):
+            if len(rows) >= 3 and kept < 0.3 * len(rows) and gap < 3 * 3600:
                 # Most listing IDs changed between snapshots (commodities get new IDs): by ID,
                 # everything would look sold. Compare the amount listed at each price instead.
                 before, after = {}, {}
@@ -301,13 +321,15 @@ def record_house(db, house, listings, ts, keep_ids):
             for aid, qty, unit, tl in rows:
                 now = cur.get(aid)
                 if now is None:
-                    if tl in LONG_LEFT:
+                    if tl in left_ok:
                         s = sold.setdefault(iid, [0, 0]); s[0] += qty; s[1] += qty * unit
                 elif now[1] < qty:
                     d = qty - now[1]
                     s = sold.setdefault(iid, [0, 0]); s[0] += d; s[1] += d * unit
     db.executemany("INSERT INTO sold VALUES (?,?,?,?,?)",
                    [(ts, house, i, q, v) for i, (q, v) in sold.items()])
+    if gap is not None and gap < SALES_GAP:
+        add_cover(db, house, ts, gap)
 
     db.execute("DELETE FROM prev WHERE house=?", (house,))
     db.executemany("INSERT INTO prev VALUES (?,?,?,?,?,?)",
@@ -415,7 +437,7 @@ def item_block(db, house, iid, now):
                          GROUP BY slot ORDER BY slot""", (house, iid, now - 14 * 86400)).fetchall()
     if not row and not s24:
         return None
-    b = {"s24": int(s24)}
+    b = {"s24": int(s24)} if sales_cover(db, house, now) > 0 else {}
     # Median of the hourly average sale prices over 7 days: what things actually sell for.
     sales = sorted(r[0] for r in db.execute(
         "SELECT value * 1.0 / qty FROM sold WHERE house=? AND item=? AND ts>=? AND qty>0",
@@ -558,6 +580,7 @@ def export(db, cfg, fac, neu, names, now, leads=()):
     # every other item on your house: cheapest price, amount listed, sold in 24 h (tooltips)
     lt = db.execute("SELECT MAX(ts) FROM latest WHERE house=?", (fac,)).fetchone()[0]
     if lt and now - lt < 3 * 86400:
+        measured = sales_cover(db, fac, now) > 0
         sold24 = dict(db.execute("SELECT item, SUM(qty) FROM sold WHERE house=? AND ts>=? GROUP BY item",
                                  (fac, now - 86400)).fetchall())
         rows = db.execute("SELECT item, minp, qty FROM latest WHERE house=? AND qty>0 ORDER BY item", (fac,)).fetchall()
@@ -565,7 +588,7 @@ def export(db, cfg, fac, neu, names, now, leads=()):
         lines.append("  all = {")
         chunk = []
         for iid, p, q in rows:
-            chunk.append(f"[{iid}]={{{p},{q},{int(sold24.get(iid, 0))}}}")
+            chunk.append(f"[{iid}]={{{p},{q},{int(sold24.get(iid, 0))}}}" if measured else f"[{iid}]={{{p},{q}}}")
             if len(chunk) == 40:
                 lines.append("    " + ",".join(chunk) + ","); chunk = []
         if chunk:
