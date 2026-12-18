@@ -108,9 +108,20 @@ def apply_app_update(url, fetch=_fetch):
         fh.write(fetch(url))
     script = os.path.join(tempfile.gettempdir(), "goldoracle_update.cmd")
     with open(script, "w", encoding="utf-8") as fh:
+        # wait with ping (timeout needs a console window); retry the swap until the old app
+        # has let go of its file (up to ~20 s)
         fh.write("@echo off\r\n"
-                 "timeout /t 2 /nobreak >nul\r\n"
-                 f'move /y "{new}" "{exe}" >nul\r\n'
+                 "set n=0\r\n"
+                 ":retry\r\n"
+                 "ping -n 2 127.0.0.1 >nul\r\n"
+                 f'move /y "{new}" "{exe}" >nul 2>&1\r\n'
+                 f'if exist "{new}" (set /a n+=1 & if %n% lss 20 goto retry)\r\n'
+                 "set PYINSTALLER_RESET_ENVIRONMENT=1\r\n"
                  f'start "" "{exe}"\r\n'
                  'del "%~f0"\r\n')
-    subprocess.Popen(["cmd", "/c", script], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    # The new exe must start as a fresh program: PyInstaller passes its own settings (_MEI…,
+    # _PYI…) to programs it starts, and the new exe would then look for its files in this
+    # app's temporary folder, which is gone once it closes ("Failed to load Python DLL").
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("_MEI", "_PYI"))}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    subprocess.Popen(["cmd", "/c", script], env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
