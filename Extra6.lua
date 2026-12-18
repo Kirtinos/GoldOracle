@@ -515,9 +515,19 @@ local function buildPicker()
     C_Timer.After(0.2, function() if g == gen then ns.RefreshComparePicker() end end)
   end)
   picker.search:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-  picker.list = ns.RowList(picker, 16, picker.top - 40, 388, {
-    rows = 10, icon = true, header = false,
-    cols = { { key = "pick", label = "", w = 26 }, { key = "name", label = "Item", w = 240 }, { key = "tag", label = "", w = 70 } },
+  -- filters: only your tracked items, only what's on the chart
+  picker.onlyTracked, picker.onlyChart = false, false
+  local function filter(x, label, key)
+    local t = ns.Toggle(picker, function(on) picker[key] = on; ns.RefreshComparePicker() end)
+    t:SetPoint("TOPLEFT", x, picker.top - 42)
+    local l = ns.Text(picker, "GoldOracleFont_Body"); l:SetPoint("LEFT", t, "RIGHT", 8, 0); l:SetText(label)
+    return t
+  end
+  picker.tTracked = filter(18, "Tracked only", "onlyTracked")
+  picker.tChart = filter(208, "On the chart only", "onlyChart")
+  picker.list = ns.RowList(picker, 16, picker.top - 74, 388, {
+    rows = 9, icon = true, header = false,
+    cols = { { key = "pick", label = "", w = 20 }, { key = "name", label = "Item", w = 230 }, { key = "tag", label = "", w = 70, justify = "RIGHT" } },
     onSelect = function(it)
       local cur = ns.ChartCompares()
       local list, found = {}, false
@@ -538,6 +548,8 @@ local function buildPicker()
   picker.done = ns.Button(picker, "Done", 110, 30, "primary")
   picker.done:SetPoint("BOTTOMRIGHT", -16, 14)
   picker.done:SetScript("OnClick", function() picker:Hide() end)
+  -- as tall as its parts (rows are taller with a bigger text size): buttons never overlap the list
+  picker:SetHeight(-picker.top + 74 + picker.list:Height() + 12 + 30 + 16)
 end
 
 function ns.RefreshComparePicker()
@@ -548,21 +560,19 @@ function ns.RefreshComparePicker()
   local items = {}
   for _, cand in ipairs(candidates(picker.search:GetText())) do
     local k = chosen[cand.id]
-    local col = k and ns.CompareColors[k]
-    items[#items + 1] = { key = cand.id, itemID = cand.id, title = cand.name, cols = {
-      pick = k and string.format("|TInterface\\Buttons\\WHITE8X8:12:12:0:0:8:8:0:8:0:8:%d:%d:%d|t", floor(col[1] * 255), floor(col[2] * 255), floor(col[3] * 255))
-        or "|TInterface\\Buttons\\WHITE8X8:12:12:0:0:8:8:0:8:0:8:70:62:50|t",
-      name = k and string.format("|cff%02x%02x%02x%s|r", floor(col[1] * 255), floor(col[2] * 255), floor(col[3] * 255), cand.name) or cand.name,
-      tag = k and (c.text .. "on chart|r") or (cand.watched and (c.muted .. "tracked|r") or ""),
-    } }
+    if (not picker.onlyTracked or cand.watched) and (not picker.onlyChart or k) then
+      local col = k and ns.CompareColors[k]
+      local hex = col and string.format("%02x%02x%02x", floor(col[1] * 255), floor(col[2] * 255), floor(col[3] * 255))
+      items[#items + 1] = { key = cand.id, itemID = cand.id, title = cand.name, cols = {
+        -- a check mark in the item's chart colour when it's on the chart; nothing when it isn't
+        pick = k and string.format("|TInterface\\Buttons\\UI-CheckBox-Check:18:18:0:0:32:32:0:32:0:32:%d:%d:%d|t",
+          floor(col[1] * 255), floor(col[2] * 255), floor(col[3] * 255)) or "",
+        name = k and ("|cff" .. hex .. cand.name .. "|r") or cand.name,
+        tag = cand.watched and (c.muted .. "tracked|r") or "",
+      } }
+    end
   end
-  -- ticked ones first, so they're easy to untick
-  table.sort(items, function(a, b)
-    local ka, kb = chosen[a.itemID], chosen[b.itemID]
-    if (ka ~= nil) ~= (kb ~= nil) then return ka ~= nil end
-    return false
-  end)
-  picker.list:SetItems(items, "No item with prices matches that.")
+  picker.list:SetItems(items, picker.onlyChart and "Nothing on the chart yet: click items to add them." or "No item with prices matches that.")
 end
 
 function ns.ShowComparePicker()
