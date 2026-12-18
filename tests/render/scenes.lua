@@ -111,6 +111,16 @@ do
     DUMP(OUT .. "/chart-popup" .. suffix .. ".json", { GoldOracleChart, GoldOracleTextPopup })
     GoldOracleTextPopup:Hide()
   end
+  -- compare: two more items, and the picker
+  GoldOracleChart.chart.picked = false
+  ns.ShowChart(ns.Predict(id)); SETTLE()
+  ns.ShowComparePicker(); SETTLE()
+  ns.SetChartCompares({ { id = 13463, name = "Dreamfoil", pts = ns.db.prices[13463] }, { id = 13467, name = "Icecap", pts = ns.db.prices[13467] } })
+  ns.RefreshComparePicker(); SETTLE()
+  GoldOracleChart:SetSize(900, 610)
+  GoldOracleCompare:ClearAllPoints(); GoldOracleCompare:SetPoint("TOPLEFT", GoldOracleChart, "TOPRIGHT", 8, 0)
+  DUMP(OUT .. "/chart-compare" .. suffix .. ".json", { GoldOracleChart, GoldOracleCompare })
+  GoldOracleCompare:Hide(); ns.SetChartCompares(nil)
   GoldOracleChart:SetSize(760, 520); ns.ShowChart(ns.Predict(id), true); ns.ChartPicked(peak); SETTLE()
   DUMP(OUT .. "/chart-moment-small" .. suffix .. ".json", { GoldOracleChart })
   GoldOracleChart:SetSize(900, 610)

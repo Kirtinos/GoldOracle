@@ -723,7 +723,7 @@ function ns.Menu(entries, title)
       b:ResetColor()
       -- run the action first (it may be a protected call), then close the menu
       b:SetScript("OnClick", function() if not e.disabled and e.func then e.func() end; menu:Hide() end)
-      width = max(width, b.text:GetStringWidth() + (e.icon and 50 or 34))
+      width = max(width, b.text:GetStringWidth() + (e.icon and (b.icon:GetStringWidth() + 46) or 34))
       b:Show()
       y = y - rh
     end

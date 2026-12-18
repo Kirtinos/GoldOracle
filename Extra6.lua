@@ -465,3 +465,114 @@ if hooksecurefunc and HandleModifiedItemClick then
   end)
 end
 ns.MarketIdFromLink = idFromLink
+
+-- Compare picker: search any item (tracked or anywhere on the house), tick up to 4, and
+-- they're drawn on the open chart, each scaled to start at the same price.
+local picker
+local function historyFor(id)
+  local own = ns.db.prices[id]
+  if own and #own >= 4 then return own end
+  return (ns.MarketHistory(id))
+end
+
+local function candidates(q)
+  q = (q or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+  local out, seen = {}, {}
+  local main = ns.ChartMainId and ns.ChartMainId()
+  local function push(id)
+    if seen[id] or id == main then return end
+    local name = nameOf(id) or knownName(id)
+    local ticked = false
+    for _, cmp in ipairs(ns.ChartCompares()) do if cmp.id == id then ticked = true; name = name or cmp.name end end
+    if not name or (q ~= "" and not ticked and not name:lower():find(q, 1, true)) then return end
+    seen[id] = true
+    out[#out + 1] = { id = id, name = name, watched = ns.db.watch[id] and true or false }
+  end
+  for _, cmp in ipairs(ns.ChartCompares()) do if cmp.id then push(cmp.id) end end   -- ticked: always listed
+  for id in pairs(ns.db.watch) do push(id) end
+  for id, h in pairs(ns.db.prices) do if #h >= 4 then push(id) end end
+  if q ~= "" then for _, id in ipairs(ns.MarketIds()) do push(id); if #out >= 200 then break end end end
+  table.sort(out, function(a, b)
+    if a.watched ~= b.watched then return a.watched end
+    return a.name < b.name
+  end)
+  return out
+end
+
+local function buildPicker()
+  picker = ns.DialogFrame("GoldOracleCompare", 420, 430, "Compare with")
+  picker.sub:SetText("up to 4 items")
+  picker.search = ns.EditBox(picker, 388, 30)
+  picker.search:SetPoint("TOPLEFT", 16, picker.top)
+  local ph = ns.Text(picker.search, "GoldOracleFont_Muted"); ph:SetPoint("LEFT", 12, 0); ph:SetText("Search any item…")
+  picker.search:HookScript("OnEditFocusGained", function() ph:Hide() end)
+  picker.search:HookScript("OnEditFocusLost", function(self) ph:SetShown(self:GetText() == "") end)
+  local gen = 0
+  picker.search:SetScript("OnTextChanged", function(self)
+    ph:SetShown(self:GetText() == "" and not self:HasFocus())
+    gen = gen + 1
+    local g = gen
+    C_Timer.After(0.2, function() if g == gen then ns.RefreshComparePicker() end end)
+  end)
+  picker.search:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  picker.list = ns.RowList(picker, 16, picker.top - 40, 388, {
+    rows = 10, icon = true, header = false,
+    cols = { { key = "pick", label = "", w = 26 }, { key = "name", label = "Item", w = 240 }, { key = "tag", label = "", w = 70 } },
+    onSelect = function(it)
+      local cur = ns.ChartCompares()
+      local list, found = {}, false
+      for _, c in ipairs(cur) do
+        if c.id == it.itemID then found = true else list[#list + 1] = { id = c.id, name = c.name, pts = c.pts } end
+      end
+      if not found then
+        if #list >= #ns.CompareColors then ns.Print("Up to " .. #ns.CompareColors .. " items at once: untick one first."); return end
+        list[#list + 1] = { id = it.itemID, name = it.title, pts = historyFor(it.itemID) }
+      end
+      ns.SetChartCompares(list)
+      ns.RefreshComparePicker()
+    end,
+  })
+  picker.clear = ns.Button(picker, "Clear all", 110, 30)
+  picker.clear:SetPoint("BOTTOMLEFT", 16, 14)
+  picker.clear:SetScript("OnClick", function() ns.SetChartCompares(nil); ns.RefreshComparePicker() end)
+  picker.done = ns.Button(picker, "Done", 110, 30, "primary")
+  picker.done:SetPoint("BOTTOMRIGHT", -16, 14)
+  picker.done:SetScript("OnClick", function() picker:Hide() end)
+end
+
+function ns.RefreshComparePicker()
+  if not (picker and picker:IsShown()) then return end
+  local c = ns.C
+  local chosen = {}
+  for i, cmp in ipairs(ns.ChartCompares()) do if cmp.id then chosen[cmp.id] = i end end
+  local items = {}
+  for _, cand in ipairs(candidates(picker.search:GetText())) do
+    local k = chosen[cand.id]
+    local col = k and ns.CompareColors[k]
+    items[#items + 1] = { key = cand.id, itemID = cand.id, title = cand.name, cols = {
+      pick = k and string.format("|TInterface\\Buttons\\WHITE8X8:12:12:0:0:8:8:0:8:0:8:%d:%d:%d|t", floor(col[1] * 255), floor(col[2] * 255), floor(col[3] * 255))
+        or "|TInterface\\Buttons\\WHITE8X8:12:12:0:0:8:8:0:8:0:8:70:62:50|t",
+      name = k and string.format("|cff%02x%02x%02x%s|r", floor(col[1] * 255), floor(col[2] * 255), floor(col[3] * 255), cand.name) or cand.name,
+      tag = k and (c.text .. "on chart|r") or (cand.watched and (c.muted .. "tracked|r") or ""),
+    } }
+  end
+  -- ticked ones first, so they're easy to untick
+  table.sort(items, function(a, b)
+    local ka, kb = chosen[a.itemID], chosen[b.itemID]
+    if (ka ~= nil) ~= (kb ~= nil) then return ka ~= nil end
+    return false
+  end)
+  picker.list:SetItems(items, "No item with prices matches that.")
+end
+
+function ns.ShowComparePicker()
+  if not picker then buildPicker() end
+  local chart = _G.GoldOracleChart
+  if chart and chart:IsShown() and not picker.placed then         -- next to the chart, the first time
+    picker:ClearAllPoints(); picker:SetPoint("TOPLEFT", chart, "TOPRIGHT", 8, 0)
+    picker.placed = true
+  end
+  picker:Show()
+  if ns.FocusWindow then ns.FocusWindow(picker) end
+  ns.RefreshComparePicker()
+end

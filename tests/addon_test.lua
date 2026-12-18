@@ -1040,6 +1040,22 @@ do
   assert(flask and flask.dir == -1 and flask.reason:find("made easier", 1, true), "fewer flasks needed")
   print("raid nerf check: ok")
 end
+-- compare: several items at once, picked in a searchable window
+do
+  local now = ns.Now()
+  for _, i in ipairs({ 13463, 13467, 8846 }) do
+    ns.db.prices[i] = ns.db.prices[i] or {}
+    for k = 10, 1, -1 do table.insert(ns.db.prices[i], { now - k * 86400, 1000 * i % 9000 + k * 10 }) end
+  end
+  ns.ShowChart(ns.Predict(13463, 7))
+  ns.ShowComparePicker()
+  ns.SetChartCompares({ { id = 13467, name = "Icecap", pts = ns.db.prices[13467] }, { id = 8846, name = "Gromsblood", pts = ns.db.prices[8846] } })
+  assert(#ns.ChartCompares() == 2 and ns.ChartCompares()[2].color, "two items compared, each with a colour")
+  ns.RefreshComparePicker()
+  ns.SetChartCompares(nil)
+  assert(#ns.ChartCompares() == 0, "cleared")
+  print("compare several check: ok")
+end
 -- Market tab: the whole house, unpacked only when opened
 do
   local keepMarket = ns.market

@@ -89,7 +89,7 @@ function ns.Chart(parent, opts)
   local view = {}                     -- span / t1 when you zoomed or moved; empty = default
   local drag, lastDraw = nil, 0
   local shown                         -- the forecast on screen
-  local compare                       -- { pts, name } drawn as a second line
+  local compare                       -- { { pts, name, color }, ... } drawn as extra lines
   local st = {}                       -- what's drawn: pts, X, Y, W, H (for the hover read-out)
 
   c.plot = CreateFrame("Frame", nil, c)
@@ -383,18 +383,19 @@ function ns.Chart(parent, opts)
     local ext = math.max((m and m.umbralUntil) or 0, ns.db.pastUntil or 0)
     if ext > 0 and t0 < ext and not series then self.usedUmbral = true end
 
-    -- second item, scaled to start at the same price
-    if compare and compare.pts and not compact then
-      local base, cbase
+    -- other items, each scaled to start at the same price, each in its own colour
+    if compare and not compact then
+      local base
       for _, pt in ipairs(pts) do if pt[1] >= t0 then base = pt[2]; break end end
-      local cp = {}
-      for _, smp in ipairs(compare.pts) do if smp[1] >= t0 and smp[1] <= min(t1, now) then cp[#cp + 1] = smp end end
-      cbase = cp[1] and cp[1][2]
-      if base and cbase and cbase > 0 then
-        local k = base / cbase
-        local a2 = col("accent2")
-        for i = 2, #cp do
-          clipSeg(X(cp[i - 1][1]), Y(cp[i - 1][2] * k), X(cp[i][1]), Y(cp[i][2] * k), W, seg, a2, 1.6)
+      for _, cmp in ipairs(compare) do
+        local cp = {}
+        for _, smp in ipairs(cmp.pts or {}) do if smp[1] >= t0 and smp[1] <= min(t1, now) then cp[#cp + 1] = smp end end
+        local cbase = cp[1] and cp[1][2]
+        if base and cbase and cbase > 0 then
+          local k = base / cbase
+          for i = 2, #cp do
+            clipSeg(X(cp[i - 1][1]), Y(cp[i - 1][2] * k), X(cp[i][1]), Y(cp[i][2] * k), W, seg, cmp.color, 1.6)
+          end
         end
       end
     end
@@ -697,11 +698,24 @@ function ns.Chart(parent, opts)
   function c:SetLayer(key, on) self.show[key] = on and true or false; if shown then self:SetForecast(shown, true) end end
 
   -- Draw a second item on top, scaled to start where this one starts.
-  function c:SetCompare(pts, name)
-    compare = pts and { pts = pts, name = name } or nil
+  ns.CompareColors = { { 0.42, 0.68, 1 }, { 0.78, 0.52, 1 }, { 0.36, 0.88, 0.74 }, { 1, 0.6, 0.38 } }
+  function c:SetCompare(pts, name)                     -- one item (older callers)
+    self:SetCompares(pts and { { pts = pts, name = name } } or nil)
+  end
+  -- list: { { pts, name, id }, ... }, up to 4
+  function c:SetCompares(list)
+    compare = nil
+    if list and #list > 0 then
+      compare = {}
+      for i, it in ipairs(list) do
+        if i > #ns.CompareColors then break end
+        compare[i] = { pts = it.pts, name = it.name, id = it.id, color = ns.CompareColors[i] }
+      end
+    end
     if shown then self:SetForecast(shown, true) end
   end
-  function c:CompareName() return compare and compare.name end
+  function c:Compares() return compare or {} end
+  function c:CompareName() return compare and compare[1] and compare[1].name end
 
   -- Any value over time (net worth): pts = { {t, value}, ... } oldest first.
   -- opts: name, legend, span (seconds shown at first), emptyText, tip(pt) -> extra lines.
@@ -1023,35 +1037,13 @@ local function buildWindow()
   win.compareBtn = ns.Button(win, "Compare…", 90, 28, "chip", "Compare", "Draw another item on the same chart, scaled to start at the same price.")
   win.compareBtn:FitWidth(26)
   win.compareBtn:SetPoint("LEFT", prev, "RIGHT", 6, 0)
-  win.compareBtn:SetScript("OnClick", function()
-    local entries = {}
-    if win.chart:CompareName() then
-      entries[#entries + 1] = { text = "Stop comparing", func = function()
-        win.chart:SetCompare(nil); win.compareBtn:SetText("Compare…"); win.compareBtn:SetSelected(false); win.compareBtn:FitWidth(26)
-      end }
-      entries[#entries + 1] = { sep = true }
-    end
-    local pick = {}
-    for _, f in ipairs(ns.ForecastAll and ns.ForecastAll() or {}) do
-      if f.id ~= (win.p and win.p.id) and ns.db.prices[f.id] and #ns.db.prices[f.id] > 3 then pick[#pick + 1] = f end
-    end
-    table.sort(pick, function(a, b) return (ns.db.watch[a.id] and 1 or 0) > (ns.db.watch[b.id] and 1 or 0) or
-      ((ns.db.watch[a.id] and 1 or 0) == (ns.db.watch[b.id] and 1 or 0) and a.name < b.name) end)
-    for i = 1, min(14, #pick) do
-      local f = pick[i]
-      entries[#entries + 1] = { text = f.name, icon = ns.db.watch[f.id] and "watched" or nil, func = function()
-        win.chart:SetCompare(ns.db.prices[f.id], f.name)
-        win.compareBtn:SetText("vs " .. f.name); win.compareBtn:SetSelected(true); win.compareBtn:FitWidth(26)
-      end }
-    end
-    if #pick == 0 then entries[#entries + 1] = { text = "No other item has enough prices yet", disabled = true } end
-    ns.Menu(entries, "Compare with")
-  end)
+  win.compareBtn:SetScript("OnClick", function() ns.ShowComparePicker() end)
 
   -- chart card and side card
   win.chartCard = ns.Panel(win)
   win.chartCard:SetPoint("TOPLEFT", 12, -178)
   win.chartCard:SetPoint("BOTTOMRIGHT", -266, 78)
+  win.plainMode, win.savedShow = false, false
   win.chart = ns.Chart(win.chartCard)
   win.chart.onPick = function(pt) if ns.ChartPicked then ns.ChartPicked(pt) end end
   win.chart:SetPoint("TOPLEFT", 4, -4); win.chart:SetPoint("BOTTOMRIGHT", -4, 4)
@@ -1302,6 +1294,9 @@ function ns.ShowChart(p, keepView)
   win.badge.box.opts.fill = { rc[1], rc[2], rc[3], 0.16 }; win.badge.box.opts.border = { rc[1], rc[2], rc[3], 0.6 }
   win.badge.box:Paint(); win.badge:SetWidth((win.badge.text:GetStringWidth() or 30) + 18)
   win.sub:SetText(itemLine(p.id))
+  if not keepView and type(win.p) == "table" and win.p.id ~= p.id then
+    win.compareBtn:SetText("Compare…"); win.compareBtn:SetSelected(false); win.compareBtn:FitWidth(26)
+  end
   local watched = ns.db.watch[p.id]
   win.watchBtn:SetText(watched and "Watching" or "Watch"); win.watchBtn:SetSelected(watched and true or false)
   win.watchBtn:SetScript("OnClick", function()
@@ -1411,7 +1406,14 @@ function ns.ShowChart(p, keepView)
   else
   win.legend:SetText(string.format("%s—|r %sPrice|r    %s- -|r %sForecast|r    %s %sEvent|r    %s %sListed|r%s",
     A, M, fcC, M, ns.Glyph("dot", "accent", 9), M, ns.Glyph("dot", "muted", 9), M,
-    win.chart:CompareName() and string.format("    %s—|r %s%s (scaled)|r", B, M, win.chart:CompareName()) or ""))
+    (function()
+      local out = {}
+      for _, cmp in ipairs(win.chart:Compares()) do
+        local cc = cmp.color
+        out[#out + 1] = string.format("    |cff%02x%02x%02x—|r %s%s|r", floor(cc[1] * 255), floor(cc[2] * 255), floor(cc[3] * 255), M, cmp.name)
+      end
+      return #out > 0 and (table.concat(out) .. M .. " (scaled)|r") or ""
+    end)()))
   end
   local h = p.hist or ns.db.prices[p.id] or {}
   local last = h[#h]
@@ -1436,3 +1438,17 @@ end
 
 function ns.ChartShown() return win and win:IsShown() and win.p and win.p.id or nil end
 function ns.ChartLayer(k) return win and win.chart.show[k] end     -- for tests
+
+-- The items drawn next to the chart's own (Compare…): get and set them.
+function ns.ChartCompares() return (win and win.chart:Compares()) or {} end
+function ns.ChartMainId() return win and win.p and win.p.id end
+function ns.SetChartCompares(list)
+  if not win then return end
+  win.chart:SetCompares(list)
+  local n = #(list or {})
+  win.compareBtn:SetText(n == 0 and "Compare…" or (n == 1 and ("vs " .. list[1].name) or ("vs " .. n .. " items")))
+  win.compareBtn:SetSelected(n > 0); win.compareBtn:FitWidth(26)
+  if win.p then ns.ShowChart(win.p, true) end
+  local pk = _G.GoldOracleCompare                     -- keep the picker in front while choosing
+  if pk and pk:IsShown() and ns.FocusWindow then ns.FocusWindow(pk) end
+end
