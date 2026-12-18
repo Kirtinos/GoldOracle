@@ -476,6 +476,10 @@ f:SetScript("OnEvent", function(_, event, ...)
     SlashCmdList.GOLDORACLE = ns.Safe(slash, "/go")
     ns.HookTooltip()
   elseif event == "PLAYER_LOGIN" then
+    if ns.CleanAnnounceSignals then
+      local n = ns.CleanAnnounceSignals()
+      if n > 0 then ns.Print(n .. " blue-post link(s) that weren't about farming were removed.") end
+    end
     listen("AUCTION_HOUSE_SHOW")
     listen("AUCTION_HOUSE_CLOSED")
     listen("COMMODITY_SEARCH_RESULTS_UPDATED")

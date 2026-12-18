@@ -482,7 +482,7 @@ function ns.Chart(parent, opts)
           marker(X(s.t), H, role, date("%d %b", s.t) .. ": " .. (s.reason or "change"), body, url, s.src,
             s.kind == "announce" and "Blue post" or "Hotfix")
           causes[#causes + 1] = { t = s.t, dir = s.dir, role = role, label = s.kind == "announce" and "blue post" or "hotfix",
-            why = s.reason }
+            why = s.reason, line = s.line, src = s.src }
         end
       end
       -- calendar events in the window (the weekly reset is left out: it's every week)
@@ -913,7 +913,9 @@ local function sideRow(parent)
   r.text = ns.Text(r, "GoldOracleFont_Body"); r.text:SetPoint("TOPLEFT", 62, 0); r.text:SetPoint("TOPRIGHT", 0, 0)
   r.text:SetJustifyH("LEFT"); r.text:SetSpacing(1)
   if r.text.SetMaxLines then pcall(r.text.SetMaxLines, r.text, 2) end   -- longer text ends in "..."
-  function r:Set(badge, role, text)
+  ns.ClickToRead(r, r.text)                                              -- click: the whole text
+  function r:Set(badge, role, text, full, fullTitle)
+    self.fullText, self.fullTitle = full or false, fullTitle or badge
     self.badge.text:SetText(badge)
     local c = col(role)
     self.badge.box.opts.fill = { c[1], c[2], c[3], 0.16 }; self.badge.box.opts.border = { c[1], c[2], c[3], 0.55 }
@@ -1108,12 +1110,12 @@ local function fillSide(p)
   local function place(fs)
     fs:ClearAllPoints(); fs:SetPoint("TOPLEFT", 14, y); fs:Show(); y = y - 22
   end
-  local function row(badge, role, text)
+  local function row(badge, role, text, full, fullTitle)
     ri = ri + 1
     local r = win.rows[ri]
     if not r then r = sideRow(win.sideBody); win.rows[ri] = r end
     r:ClearAllPoints(); r:SetPoint("TOPLEFT", 14, y); r:SetWidth(W - 28)
-    r:Set(badge, role, text)
+    r:Set(badge, role, text, full, fullTitle)
     y = y - r:GetHeight() - 5
   end
   local function sep(i)
@@ -1171,12 +1173,12 @@ local function fillMoment(p, pt)
     fs:SetText(text)
     fs:ClearAllPoints(); fs:SetPoint("TOPLEFT", 14, y); fs:Show(); y = y - 22
   end
-  local function row(badge, role, text)
+  local function row(badge, role, text, full, fullTitle)
     ri = ri + 1
     local r = win.rows[ri]
     if not r then r = sideRow(win.sideBody); win.rows[ri] = r end
     r:ClearAllPoints(); r:SetPoint("TOPLEFT", 14, y); r:SetWidth(W - 28)
-    r:Set(badge, role, text)
+    r:Set(badge, role, text, full, fullTitle)
     y = y - r:GetHeight() - 5
   end
   local function sep(i)
@@ -1195,8 +1197,11 @@ local function fillMoment(p, pt)
   if m then
     local why = m.cause and (m.cause.why or m.cause.label) or nil
     if why and #why > 60 then why = why:sub(1, 59) .. "…" end
+    local full = m.cause and ((m.cause.why or m.cause.label) .. (m.cause.line and ("\n\n" .. C.muted .. "“" .. m.cause.line .. "”|r") or "")
+      .. (m.cause.src and ("\n" .. C.muted .. m.cause.src .. "|r") or "")) or nil
     row(m.dir > 0 and "rise" or "fall", m.dir > 0 and "good" or "bad", string.format("%s%+.0f%%|r %s", m.dir > 0 and C.good or C.bad,
-      m.pct * 100, why and ("likely: " .. why) or (C.muted .. "no hotfix or event found for it|r")))
+      m.pct * 100, why and ("likely: " .. why) or (C.muted .. "no hotfix or event found for it|r")), full,
+      string.format("%+.0f%% %s · likely cause", m.pct * 100, m.dir > 0 and "rise" or "fall"))
   end
   local before = win.chart:PriceAt(t - 86400)
   pctRow("24 h", pt[2], before and before[2], C.muted .. "since the day before|r")
@@ -1209,7 +1214,10 @@ local function fillMoment(p, pt)
     if mine and sg.t and math.abs(sg.t - t) <= 2 * DAY and n < 3 then
       n = n + 1
       local src = sg.src and #sg.src <= 18 and (C.muted .. " · " .. sg.src .. "|r") or ""
-      row(date("%b %d", sg.t), sg.kind == "announce" and "accent2" or "accent", (sg.reason or "change") .. src)
+      local full = (sg.reason or "change") .. (sg.line and ("\n\n" .. C.muted .. "“" .. sg.line .. "”|r") or "")
+        .. (sg.src and ("\n" .. C.muted .. sg.src .. "|r") or "")
+      row(date("%b %d", sg.t), sg.kind == "announce" and "accent2" or "accent", (sg.reason or "change") .. src, full,
+        date("%d %b", sg.t) .. " · " .. (sg.kind == "announce" and "blue post" or "hotfix"))
     end
   end
   for _, ev in ipairs(ns.db.events or {}) do

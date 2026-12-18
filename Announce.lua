@@ -57,14 +57,28 @@ local CONTENT = { "opens", "open on", "will open", "arriv", "launch", "releas", 
   "will begin", "starts", "will start", "coming", "unlock", "available on", "available starting", "returns" }
 local SUPPLY_UP = { "more nodes", "additional nodes", "more herb", "more ore", "respawn faster", "faster respawn",
   "increased spawn", "spawn more", "drop more", "increased drop", "more often", "easier", "doubled", "boosted" }
-local SUPPLY_DOWN = { "fewer", "reduced", "slower", "less often", "harder", "nerf", "limit", "cap ", "capped",
-  "lower population", "population reduc", "removed", "no longer" }
+local SUPPLY_DOWN = { "fewer", "reduced", "slower", "less often", "harder", "nerf",
+  "lower population", "population reduc" }
+-- Words that only mean less supply when the sentence is about gathering or drops: "Removed two
+-- enemies near the portal" or "no longer requires Raptor Riding" are not.
+local WEAK_DOWN = { "removed", "no longer", "limit", "cap ", "capped" }
+-- What a sentence must be about before a zone or supply change counts as farming news.
+local RESOURCE = { "node", "herb", "ore ", "ore.", "ores", "vein", "deposit", "respawn", "spawn rate", "drop rate",
+  "drop chance", "loot", "skinning", "skinnable", "mining", "herbalism", "fishing", "farm", "gather", "material",
+  "reagent", "leather", "hide", "cloth", "essence", "elemental" }
 local DEMAND_UP = { "new recipe", "new pattern", "new schematic", "new formula", "new plans", "require more",
   "more demand", "consumables will be needed" }
 local SKIP = { "maintenance", "restart", "downtime", "server", "hotfix", "known issue", "investigating" }
 
 local function anyOf(l, words)
   for _, w in ipairs(words) do if find(l, w, 1, true) then return true end end
+  return false
+end
+-- Like anyOf, but each word must start a word: "hide" is not in "Venomhide".
+local function anyWord(l, words)
+  for _, w in ipairs(words) do
+    if find(l, "%f[%w]" .. w:gsub("[%p]", "%%%0")) then return true end
+  end
   return false
 end
 
@@ -130,7 +144,9 @@ function ns.ParseAnnouncement(text, src, t)
     local l = lower(raw)
     if not anyOf(l, SKIP) then
       local content = anyOf(l, CONTENT)
-      local sUp, sDown = anyOf(l, SUPPLY_UP), anyOf(l, SUPPLY_DOWN)
+      local about = anyWord(l, RESOURCE)
+      local sUp = anyOf(l, SUPPLY_UP)
+      local sDown = anyOf(l, SUPPLY_DOWN) or (about and anyOf(l, WEAK_DOWN))
       local demand = anyOf(l, DEMAND_UP)
         or (find(l, "new ", 1, true) and anyOf(l, { "recipe", "pattern", "schematic", "formula", "plans", "design" })) or false
 
@@ -156,7 +172,7 @@ function ns.ParseAnnouncement(text, src, t)
 
       -- 2. zones named with a supply change -> what is farmed there (checked before the
       --    broader topics, so the more specific link wins)
-      if sUp ~= sDown then
+      if sUp ~= sDown and about then
         for z, e in pairs(zoneItems) do
           if find(l, z, 1, true) then
             local dir = sDown and 1 or -1
@@ -199,4 +215,26 @@ function ns.SaveAnnouncedEvents(events, url)
     if ns.RefreshEventsUI then ns.RefreshEventsUI() end
   end
   return added
+end
+
+-- Signals saved by older versions with the looser rules (a zone plus "removed"/"no longer",
+-- with nothing about gathering): drop them, so they stop moving forecasts and the chart.
+function ns.CleanAnnounceSignals()
+  local keep, dropped = {}, 0
+  for _, sg in ipairs(ns.db.signals or {}) do
+    local bad = false
+    if sg.kind == "announce" and sg.line then
+      local l = lower(sg.line)
+      local isZone = sg.reason and find(sg.reason, " farming gets ", 1, true)
+      local strong = anyOf(l, SUPPLY_DOWN) or anyOf(l, SUPPLY_UP)
+      if isZone and not anyWord(l, RESOURCE) then bad = true
+      elseif sg.reason and find(sg.reason, "less supply", 1, true) and not strong and not anyWord(l, RESOURCE) then bad = true end
+    end
+    if bad then dropped = dropped + 1 else keep[#keep + 1] = sg end
+  end
+  if dropped > 0 then
+    ns.db.signals = keep
+    if ns.ClearCache then ns.ClearCache() end
+  end
+  return dropped
 end

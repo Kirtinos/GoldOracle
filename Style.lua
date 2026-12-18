@@ -1095,6 +1095,66 @@ function ns.Tile(parent, x, y, w, label, colorKey, h)
 end
 
 -- Badge row: a coloured pill and a line of text (the reasons under a forecast, deal notes).
+-- A small window with the whole of a long text. It opens next to what you clicked and closes
+-- when you click anywhere else (or press Escape).
+local popup
+function ns.TextPopup(anchor, title, text)
+  if not popup then
+    popup = CreateFrame("Frame", "GoldOracleTextPopup", UIParent)
+    popup:SetFrameStrata("TOOLTIP"); popup:SetClampedToScreen(true); popup:EnableMouse(true)
+    popup.box = ns.Box(popup, { radius = 12, fill = { "card1", "card2" }, border = "accent", shadow = true })
+    popup.title = ns.Text(popup, "GoldOracleFont_Label"); popup.title:SetPoint("TOPLEFT", 14, -12); popup.title:SetPoint("TOPRIGHT", -14, -12)
+    popup.title:SetJustifyH("LEFT")
+    popup.body = ns.Text(popup, "GoldOracleFont_Body"); popup.body:SetPoint("TOPLEFT", popup.title, "BOTTOMLEFT", 0, -8)
+    popup.body:SetPoint("TOPRIGHT", popup.title, "BOTTOMRIGHT", 0, -8)
+    popup.body:SetJustifyH("LEFT"); popup.body:SetWordWrap(true); popup.body:SetSpacing(2)
+    popup.watch = CreateFrame("Frame")
+    if pcall(popup.watch.RegisterEvent, popup.watch, "GLOBAL_MOUSE_DOWN") then
+      popup.watch:SetScript("OnEvent", function()
+        if popup:IsShown() and not popup:IsMouseOver() then popup:Hide() end
+      end)
+    end
+    if UISpecialFrames then table.insert(UISpecialFrames, "GoldOracleTextPopup") end
+    popup:Hide()
+  end
+  popup:SetWidth(380)
+  popup.title:SetText(title or "")
+  popup.title:SetShown(title ~= nil and title ~= "")
+  popup.body:SetText(text or "")
+  local bh = popup.body:GetStringHeight() or 40
+  popup:SetHeight(bh + ((title and title ~= "") and 52 or 30))
+  if (title == nil or title == "") then
+    popup.body:ClearAllPoints(); popup.body:SetPoint("TOPLEFT", 14, -14); popup.body:SetPoint("TOPRIGHT", -14, -14)
+  else
+    popup.body:ClearAllPoints(); popup.body:SetPoint("TOPLEFT", popup.title, "BOTTOMLEFT", 0, -8)
+    popup.body:SetPoint("TOPRIGHT", popup.title, "BOTTOMRIGHT", 0, -8)
+  end
+  popup:ClearAllPoints()
+  local x = anchor and anchor.GetCenter and anchor:GetCenter()
+  local sw = UIParent and UIParent:GetWidth() or 1920
+  if x and x > sw / 2 then popup:SetPoint("TOPRIGHT", anchor, "TOPLEFT", -8, 6)
+  else popup:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 8, 6) end
+  popup:Show()
+  if popup.Raise then popup:Raise() end
+end
+
+-- Lets a row be clicked to read its whole text: always when it has a longer version
+-- (frame.fullText), otherwise when its text was cut short. Hovering says so.
+function ns.ClickToRead(frame, fs)
+  frame:EnableMouse(true)
+  local function cut() return fs.IsTruncated and fs:IsTruncated() end
+  frame:SetScript("OnMouseUp", function(self, button)
+    if button ~= "LeftButton" then return end
+    if self.fullText or cut() then ns.TextPopup(self, self.fullTitle, self.fullText or fs:GetText()) end
+  end)
+  frame:SetScript("OnEnter", function(self)
+    if (self.fullText or cut()) and GameTooltip then
+      GameTooltip:SetOwner(self, "ANCHOR_TOP"); GameTooltip:SetText("Click to read it all", 1, 1, 1); GameTooltip:Show()
+    end
+  end)
+  frame:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+end
+
 function ns.BadgeRow(parent)
   local r = CreateFrame("Frame", nil, parent)
   r:SetHeight(22)
@@ -1103,7 +1163,9 @@ function ns.BadgeRow(parent)
   r.badge.text = ns.Text(r.badge, "GoldOracleFont_Small"); r.badge.text:SetPoint("CENTER")
   r.text = ns.Text(r, "GoldOracleFont_Body"); r.text:SetPoint("LEFT", 70, 0); r.text:SetPoint("RIGHT", 0, 0)
   r.text:SetJustifyH("LEFT"); r.text:SetWordWrap(false)
-  function r:Set(badge, role, text)
+  ns.ClickToRead(r, r.text)
+  function r:Set(badge, role, text, full, fullTitle)
+    self.fullText, self.fullTitle = full or false, fullTitle or badge
     if badge then
       local c = color(role or "muted")
       self.badge.text:SetText(badge); self.badge.text:SetTextColor(c[1], c[2], c[3])
@@ -1172,7 +1234,7 @@ function ns.DetailPanel(parent)
       local row = d.rows and d.rows[i]
       if row and i <= avail then
         r:ClearAllPoints(); r:SetPoint("TOPLEFT", 14, y - (i - 1) * 24); r:SetPoint("TOPRIGHT", self, "TOPRIGHT", right, y - (i - 1) * 24)
-        r:Set(row[1], row[2], row[3])
+        r:Set(row[1], row[2], row[3], row[4], row[5])
       else
         r:Hide()
       end

@@ -679,6 +679,20 @@ do
   assert(hasAnn, "flask forecast has no linked announcement reason")
   assert(ns.KindLabels.announce, "grading label")
   print("announcement check: ok (" .. hasAnn .. ")")
+  -- a zone named in passing is not farming news
+  local noise = "Removed two enemies that spawned directly outside of the Barrow Deeps instance portal in Winterspring. " ..
+    "Venomhide Ravasaur no longer requires Raptor Riding, matching the Winterspring Frostsaber."
+  local ns2 = ns.ParseAnnouncement(noise, "hotfixes", NOW)
+  assert(#ns2 == 0, "zone mentioned in passing made " .. #ns2 .. " signal(s): " .. (ns2[1] and ns2[1].reason or ""))
+  local real = ns.ParseAnnouncement("Herb nodes in Felwood have been removed from the cave.", "hotfixes", NOW)
+  local felDown
+  for _, s in ipairs(real) do if s.dir == 1 and s.reason:find("Felwood") then felDown = true end end
+  assert(felDown, "removing herb nodes is less supply")
+  -- old saved signals with the loose rule are cleaned at login
+  table.insert(ns.db.signals, { id = 8171, name = "Rugged Hide", kind = "announce", dir = 1, mag = 0.04, conf = 0.4, t = NOW,
+    reason = "blue post: Winterspring farming gets harder, less supply", line = noise:sub(1, 120) })
+  assert(ns.CleanAnnounceSignals() == 1, "old loose signal not cleaned")
+  print("blue-post noise check: ok")
 end
 -- rolling hotfix posts: sections dated by the day they went live, edits re-read, known changes skipped
 do

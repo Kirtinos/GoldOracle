@@ -103,6 +103,14 @@ do
   GoldOracleChart.chart.picked = peak
   ns.ShowChart(ns.Predict(id), true); ns.ChartPicked(peak); SETTLE()
   DUMP(OUT .. "/chart-moment" .. suffix .. ".json", { GoldOracleChart })
+  -- click a long row: the whole text in a small window
+  local rows = {}
+  for _, k in ipairs(GoldOracleChart.rows) do if k.fullText and k:IsShown() then rows[#rows + 1] = k end end
+  if rows[1] then
+    rows[1]:GetScript("OnMouseUp")(rows[1], "LeftButton"); SETTLE()
+    DUMP(OUT .. "/chart-popup" .. suffix .. ".json", { GoldOracleChart, GoldOracleTextPopup })
+    GoldOracleTextPopup:Hide()
+  end
   GoldOracleChart:SetSize(760, 520); ns.ShowChart(ns.Predict(id), true); ns.ChartPicked(peak); SETTLE()
   DUMP(OUT .. "/chart-moment-small" .. suffix .. ".json", { GoldOracleChart })
   GoldOracleChart:SetSize(900, 610)
