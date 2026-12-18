@@ -107,7 +107,7 @@ do
   local rows = {}
   for _, k in ipairs(GoldOracleChart.rows) do if k.fullText and k:IsShown() then rows[#rows + 1] = k end end
   if rows[1] then
-    rows[1]:GetScript("OnMouseUp")(rows[1], "LeftButton"); SETTLE()
+    rows[1]:GetScript("OnEnter")(rows[1]); SETTLE()
     DUMP(OUT .. "/chart-popup" .. suffix .. ".json", { GoldOracleChart, GoldOracleTextPopup })
     GoldOracleTextPopup:Hide()
   end

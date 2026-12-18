@@ -1095,8 +1095,7 @@ function ns.Tile(parent, x, y, w, label, colorKey, h)
 end
 
 -- Badge row: a coloured pill and a line of text (the reasons under a forecast, deal notes).
--- A small window with the whole of a long text. It opens next to what you clicked and closes
--- when you click anywhere else (or press Escape).
+-- A small window with the whole of a long text, next to the row you're hovering.
 local popup
 function ns.TextPopup(anchor, title, text)
   if not popup then
@@ -1138,21 +1137,15 @@ function ns.TextPopup(anchor, title, text)
   if popup.Raise then popup:Raise() end
 end
 
--- Lets a row be clicked to read its whole text: always when it has a longer version
--- (frame.fullText), otherwise when its text was cut short. Hovering says so.
+-- Hovering a row shows its whole text in the small window: always when it has a longer
+-- version (frame.fullText), otherwise when its text was cut short. It goes when the mouse leaves.
 function ns.ClickToRead(frame, fs)
   frame:EnableMouse(true)
   local function cut() return fs.IsTruncated and fs:IsTruncated() end
-  frame:SetScript("OnMouseUp", function(self, button)
-    if button ~= "LeftButton" then return end
+  frame:SetScript("OnEnter", function(self)
     if self.fullText or cut() then ns.TextPopup(self, self.fullTitle, self.fullText or fs:GetText()) end
   end)
-  frame:SetScript("OnEnter", function(self)
-    if (self.fullText or cut()) and GameTooltip then
-      GameTooltip:SetOwner(self, "ANCHOR_TOP"); GameTooltip:SetText("Click to read it all", 1, 1, 1); GameTooltip:Show()
-    end
-  end)
-  frame:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+  frame:SetScript("OnLeave", function() if popup then popup:Hide() end end)
 end
 
 function ns.BadgeRow(parent)

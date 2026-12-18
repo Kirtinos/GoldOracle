@@ -913,7 +913,7 @@ local function sideRow(parent)
   r.text = ns.Text(r, "GoldOracleFont_Body"); r.text:SetPoint("TOPLEFT", 62, 0); r.text:SetPoint("TOPRIGHT", 0, 0)
   r.text:SetJustifyH("LEFT"); r.text:SetSpacing(1)
   if r.text.SetMaxLines then pcall(r.text.SetMaxLines, r.text, 2) end   -- longer text ends in "..."
-  ns.ClickToRead(r, r.text)                                              -- click: the whole text
+  ns.ClickToRead(r, r.text)                                              -- hover: the whole text
   function r:Set(badge, role, text, full, fullTitle)
     self.fullText, self.fullTitle = full or false, fullTitle or badge
     self.badge.text:SetText(badge)
