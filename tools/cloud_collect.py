@@ -19,6 +19,7 @@ secrets and variables):
 """
 import argparse
 import gzip
+import hashlib
 import json
 import os
 import sqlite3
@@ -92,6 +93,13 @@ def candidates(api, cfg):
     return rs, facs, neus, dict(houses)
 
 
+def fingerprint(payloads):
+    """Short summary of a house's listings: changes whenever Blizzard publishes new data."""
+    ids = sorted(aid for aid, _, _, _, _ in fa.normalise(payloads))
+    h = hashlib.sha1(",".join(map(str, ids)).encode()).hexdigest()[:16]
+    return f"{len(ids)}:{h}"
+
+
 def collect(api, cfg, db, now=None):
     """One hour's snapshot. Returns the snapshot dict (also cleared from the state file)."""
     now = now or int(time.time())
@@ -106,11 +114,24 @@ def collect(api, cfg, db, now=None):
     everything = Everything()
     if len(facs) + len(neus) > 2:
         everything = fa.interest_ids({"addon_dir": cfg.get("repo_dir", "."), "wtf_dir": "/nonexistent"}) or everything
+    # Blizzard publishes new auction data about once an hour. Download every house first and
+    # stop here if none changed since the last run (a run at :30 then costs nothing and
+    # never records a duplicate hour with "0 sold").
+    fetched, changed = [], False
     for house in facs + neus:
         if not house:
             continue
         payloads = [api.get(p.format(ruleset=rs, house=house), allow_404=True)
                     for p in (cfg["auctions_path"], cfg["commodities_path"])]
+        fp = fingerprint(payloads)
+        old = db.execute("SELECT v FROM meta WHERE k=?", (f"fp_{house}",)).fetchone()
+        if not old or old[0] != fp:
+            changed = True
+        fetched.append((house, payloads, fp))
+    if fetched and not changed:
+        return None
+    for house, payloads, fp in fetched:
+        db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"fp_{house}", fp))
         if any(payloads):
             # your own house: every item (tooltip prices for anything); other houses: tracked items
             keep = Everything() if house == fac else everything
@@ -144,6 +165,10 @@ def main():
     cfg = cfg_from_env()
     db = open_state(args.state)
     snap = collect(fa.Api(cfg), cfg, db)
+    if snap is None:
+        db.commit()
+        print("No new auction data from Blizzard since the last run: nothing to do this time.")
+        return
     with gzip.open(args.out, "wt", encoding="utf-8") as fh:
         json.dump(snap, fh, separators=(",", ":"))
     print(f"snapshot: {len(snap['snap'])} item prices, {len(snap['sold'])} items sold, "

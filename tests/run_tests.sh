@@ -16,4 +16,5 @@ python3 companion/app_test.py
 python3 companion/publish_test.py
 python3 companion/wide_test.py
 python3 companion/updater_test.py
+python3 companion/collect_skip_test.py
 echo "companion test: ok"

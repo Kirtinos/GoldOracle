@@ -65,7 +65,16 @@ ev = []
 while not q.empty():
     ev.append(q.get())
 assert ev[-1] == ("done", True), ev
-assert sorted(os.path.basename(u) for u in got) == sorted(app.SHARED_FILES)
+assert sorted(os.path.basename(u) for u in got if u != app.DATA_API) == sorted(app.SHARED_FILES)
+# nothing new published since: no downloads (one small check only)
+import json as _json
+app.SHARED_INI = os.path.join(tmp, "shared.ini")
+stamp = lambda u: _json.dumps({"assets": [{"updated_at": "2026-12-18T06:00:00Z"}]}).encode() if u == app.DATA_API else fetch(u)
+app.run_shared(queue.Queue(), addon, url="https://example.invalid/", fetch=stamp)
+got.clear()
+q2 = queue.Queue()
+app.run_shared(q2, addon, url="https://example.invalid/", fetch=stamp)
+assert got == [], got
 assert open(os.path.join(addon, "MarketData.lua"), "rb").read().startswith(b"GoldOracle_Market")
 q = queue.Queue()
 app.run_shared(q, addon, url="https://example.invalid/", fetch=lambda u: b"<html>error</html>")

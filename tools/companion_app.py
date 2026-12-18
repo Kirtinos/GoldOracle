@@ -7,7 +7,7 @@ Put the exe in the addon's tools folder (next to fetch_auctions.py) and run it. 
 %LOCALAPPDATA%\\GoldOracle\\config.ini, exactly as with run_companion.bat.
 
 Shared mode (friends): without a config.ini, nothing to set up. The app finds the WoW folder and
-downloads the files GitHub builds every hour (tools/cloud_publish.py) from the "data" release.
+downloads the files GitHub builds (tools/cloud_publish.py) from the "data" release when they change.
 """
 import configparser
 import contextlib
@@ -28,7 +28,7 @@ import common  # noqa: E402
 import updater  # noqa: E402
 
 APP = "GoldOracle Companion"
-INTERVAL_MIN = 60
+INTERVAL_MIN = 30              # GitHub collects twice an hour when Blizzard has new data
 SHARED_URL = "https://github.com/Kirtinos/GoldOracle/releases/download/data/"
 SHARED_FILES = ("MarketData.lua", "NewsData.lua", "PastPrices.lua")
 SHARED_INI = os.path.join(common.DATA_DIR, "shared.ini")
@@ -142,11 +142,33 @@ def save_addon_dir(path):
         cp.write(fh)
 
 
+DATA_API = "https://api.github.com/repos/Kirtinos/GoldOracle/releases/tags/data"
+
+
+def shared_stamp(fetch):
+    """When the shared files were last published (one small request), or None."""
+    try:
+        import json as _json
+        data = _json.loads(fetch(DATA_API))
+        return max((a.get("updated_at", "") for a in data.get("assets", [])), default="") or None
+    except Exception:
+        return None
+
+
 def run_shared(q, addon_dir, url=SHARED_URL, fetch=None):
-    """Download the shared files into the addon folder (each replaced only once it's complete)."""
+    """Download the shared files into the addon folder (each replaced only once it's complete).
+    Skipped when nothing new was published since the last download."""
     fetch = fetch or (lambda u: urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": APP}), timeout=60).read())
     ok = True
     q.put(("step", "Shared data"))
+    stamp = shared_stamp(fetch)
+    cp = configparser.ConfigParser()
+    cp.read(SHARED_INI, encoding="utf-8")
+    have = cp.get("shared", "stamp", fallback="")
+    if stamp and stamp == have and all(os.path.exists(os.path.join(addon_dir, n)) for n in SHARED_FILES):
+        q.put(("log", "Shared data: nothing new since the last download"))
+        q.put(("done", True))
+        return
     for name in SHARED_FILES:
         try:
             data = fetch(url + name)
@@ -160,6 +182,18 @@ def run_shared(q, addon_dir, url=SHARED_URL, fetch=None):
         except Exception as e:
             ok = False
             q.put(("log", f"{name} failed: {e}"))
+    if ok and stamp:
+        try:
+            common.ensure_data_dir()
+            cp = configparser.ConfigParser()
+            cp.read(SHARED_INI, encoding="utf-8")
+            if not cp.has_section("shared"):
+                cp.add_section("shared")
+            cp.set("shared", "stamp", stamp)
+            with open(SHARED_INI, "w", encoding="utf-8") as fh:
+                cp.write(fh)
+        except OSError:
+            pass
     try:
         if common.backup_saved_variables(addon_dir, ""):
             q.put(("log", "Saved data backed up to " + os.path.join(common.DATA_DIR, "backups")))

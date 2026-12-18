@@ -10,7 +10,7 @@ name: Collect auction prices
 
 on:
   schedule:
-    - cron: "17 * * * *"        # every hour at :17 (GitHub may start it a few minutes late)
+    - cron: "17,47 * * * *"     # twice an hour (GitHub may start it late); a run with no new data stops early
   workflow_dispatch:            # "Run workflow" button for a test run
 
 permissions:
@@ -51,23 +51,27 @@ jobs:
           GO_LEAD_MARKETS: ${{ vars.GO_LEAD_MARKETS }}
         run: python3 tools/cloud_collect.py --state cloud_state.sqlite --out snapshot.json.gz
       - name: Keep this hour's listings for the next run
+        if: hashFiles('snapshot.json.gz') != ''        # no new data from Blizzard: nothing more to do
         uses: actions/cache/save@v4
         with:
           path: cloud_state.sqlite
           key: state-${{ github.run_id }}
       - name: Restore the shared data's price history
+        if: hashFiles('snapshot.json.gz') != ''        # no new data from Blizzard: nothing more to do
         uses: actions/cache/restore@v4
         with:
           path: hist
           key: hist-${{ github.run_id }}
           restore-keys: hist-
       - name: Last published files (news keeps adding to them)
+        if: hashFiles('snapshot.json.gz') != ''        # no new data from Blizzard: nothing more to do
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p out
           gh release download data --repo "$GITHUB_REPOSITORY" --dir out --pattern "*.lua" --clobber || true
       - name: Build the shared data files
+        if: hashFiles('snapshot.json.gz') != ''        # no new data from Blizzard: nothing more to do
         env:
           GH_TOKEN: ${{ github.token }}          # reads the kept snapshots once (Market history)
           GO_REGION: ${{ vars.GO_REGION }}
@@ -75,11 +79,13 @@ jobs:
         run: python3 tools/cloud_publish.py --history hist --snapshot snapshot.json.gz --out out --repo .
         continue-on-error: true
       - name: Keep the price history for the next run
+        if: hashFiles('snapshot.json.gz') != ''        # no new data from Blizzard: nothing more to do
         uses: actions/cache/save@v4
         with:
           path: hist
           key: hist-${{ github.run_id }}
       - name: Publish the shared data files
+        if: hashFiles('snapshot.json.gz') != ''        # no new data from Blizzard: nothing more to do
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -90,6 +96,7 @@ jobs:
           gh release upload data out/MarketData.lua out/NewsData.lua out/PastPrices.lua --repo "$GITHUB_REPOSITORY" --clobber
         continue-on-error: true
       - name: Upload the snapshot
+        if: hashFiles('snapshot.json.gz') != ''        # no new data from Blizzard: nothing more to do
         uses: actions/upload-artifact@v4
         with:
           name: market-snapshot-${{ github.run_id }}
