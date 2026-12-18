@@ -1399,12 +1399,42 @@ end
 -- the front; anywhere else lets the other windows come forward.
 local clickWatch = CreateFrame("Frame")
 if pcall(clickWatch.RegisterEvent, clickWatch, "GLOBAL_MOUSE_DOWN") then
+  -- The window that owns what the game says the mouse is on: the click really goes there.
+  -- (Guessing from strata and frame levels picked a window behind the one you clicked.)
+  local function owner(frame)
+    local n = 0
+    while frame and n < 40 do
+      if focusables[frame] then return frame end
+      frame = frame.GetParent and frame:GetParent()
+      n = n + 1
+    end
+  end
   clickWatch:SetScript("OnEvent", function()
-    local top, rank
-    for w in pairs(focusables) do
-      if w:IsShown() and w:IsMouseOver() then
-        local r = (STRATA_RANK[w:GetFrameStrata()] or 0) * 10000 + (w:GetFrameLevel() or 0)
-        if not rank or r > rank then top, rank = w, r end
+    local hit
+    if GetMouseFoci then
+      local foci = GetMouseFoci()
+      hit = foci and foci[1]
+    elseif GetMouseFocus then
+      hit = GetMouseFocus()
+    end
+    local top = owner(hit)
+    if not top and hit then
+      -- one of GoldOracle's own pop-ups (menus, the copy-link box…): leave the windows as they are
+      local fr, n = hit, 0
+      while fr and n < 40 do
+        local nm = fr.GetName and fr:GetName()
+        if nm and nm:find("^GoldOracle") then return end
+        fr = fr.GetParent and fr:GetParent(); n = n + 1
+      end
+    end
+    if not top and not hit then
+      -- the game can't say: fall back to the frontmost window under the mouse
+      local rank
+      for w in pairs(focusables) do
+        if w:IsShown() and w:IsMouseOver() then
+          local r = (STRATA_RANK[w:GetFrameStrata()] or 0) * 10000 + (w:GetFrameLevel() or 0)
+          if not rank or r > rank then top, rank = w, r end
+        end
       end
     end
     if top then ns.FocusWindow(top) else unfocusAll() end
