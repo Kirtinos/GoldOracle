@@ -197,9 +197,58 @@ local function predict(id, horizon)
     for i, e in ipairs(list) do add(i == 1 and e.v or e.v * 0.25, e.text, e.kind, e.url) end
   end
 
-  -- 2. Supply changes on reagents pass through to what is crafted from them
+  -- 2. Supply changes on reagents pass through to what is crafted from them.
+  -- With a recipe: by cost. When a post moves a reagent, the material cost the post implies
+  -- (each reagent at its price before the post, moved by what the post says) is compared
+  -- with the cost before it, and the product is expected to follow 80% of that change, from
+  -- its own price before the post. So a flask whose Black Lotus halves is expected to fall
+  -- by Black Lotus's share of its cost, and a fall that already happened isn't counted twice.
   local links = ns.GetLinks(id)
-  if links and #links > 0 then
+  local recipe = ns.Recipes and ns.Recipes[id]
+  local passed = false
+  if recipe and cur then
+    local t0
+    for rid in pairs(recipe) do
+      local rname = ns.ItemName(rid)
+      for _, sg in ipairs(db.signals) do
+        if (PASS_KINDS[sg.kind] or sg.kind == "announce") and sg.t and now - sg.t < 14 * 86400
+          and sameItem(sg, rid, rname and string.lower(rname)) then
+          if not t0 or sg.t < t0 then t0 = sg.t end
+        end
+      end
+    end
+    if t0 then
+      local function before(i)                       -- last price at or before t0 (within 2 days)
+        local b
+        for _, smp in ipairs(db.prices[i] or {}) do
+          if smp[1] <= t0 and smp[1] >= t0 - 2 * 86400 then b = smp[2] end
+        end
+        return b
+      end
+      local costB, costE, ok, top, topV = 0, 0, true, nil, 0
+      for rid, q in pairs(recipe) do
+        local b = before(rid) or ns.CurrentPrice(rid)
+        if not b then ok = false; break end
+        local eff = max(-0.6, min(1.0, direct(rid, now, nil)))
+        costB = costB + q * b
+        costE = costE + q * b * (1 + eff)
+        if abs(q * b * eff) > topV then top, topV = rid, abs(q * b * eff) end
+      end
+      local p0 = before(id)
+      if ok and costB > 0 and p0 and p0 > 0 then
+        local d = costE / costB - 1
+        if abs(d) >= 0.02 then
+          local v = p0 * (1 + d * 0.8) / cur - 1          -- from where it was, compared with now
+          if v * d > 0 then
+            add(v * rs, string.format("materials %+.0f%% after news on %s: crafters follow", d * 100,
+              ns.ItemName(top) or "a reagent"), "pass")
+          end
+          passed = true
+        end
+      end
+    end
+  end
+  if links and #links > 0 and not passed then
     for _, rid in ipairs(links) do
       local v = direct(rid, now, PASS_KINDS)
       if v ~= 0 then add(v * 0.4 / #links * rs, "reagent " .. (ns.ItemName(rid) or rid) .. " is expected to move", "pass") end

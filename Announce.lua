@@ -70,6 +70,8 @@ local WEAK_DOWN = { "removed", "no longer", "limit", "cap ", "capped" }
 local RESOURCE = { "node", "herb", "ore ", "ore.", "ores", "vein", "deposit", "respawn", "spawn rate", "drop rate",
   "drop chance", "loot", "skinning", "skinnable", "mining", "herbalism", "fishing", "farm", "gather", "material",
   "reagent", "leather", "hide", "cloth", "essence", "elemental" }
+-- Raid nerfs (fewer consumables needed): counted over the whole post.
+local NERF = { "health reduced", "damage reduced", "health decreased", "damage decreased", "nerfed", "now deals less" }
 local DEMAND_UP = { "new recipe", "new pattern", "new schematic", "new formula", "new plans", "require more",
   "more demand", "consumables will be needed" }
 local SKIP = { "maintenance", "restart", "downtime", "server", "hotfix", "known issue", "investigating" }
@@ -178,19 +180,28 @@ function ns.ParseAnnouncement(text, src, t)
   end
   if src and src ~= "" then named(src, true) end
 
+  local nerfs, raids = 0, {}
   for _, raw in ipairs(ns.SplitSentences(text)) do
     local l = lower(raw)
     if not anyOf(l, SKIP) then
       local content = anyOf(l, CONTENT)
       local about = anyWord(l, RESOURCE)
-      local sUp = anyOf(l, SUPPLY_UP)
-      local sDown = anyOf(l, SUPPLY_DOWN) or (about and anyOf(l, WEAK_DOWN))
+      -- supply words only count when the sentence is about gathering or drops: "health
+      -- reduced by 20%" in a raid is not "harder to get"
+      local sUp = about and anyOf(l, SUPPLY_UP)
+      local sDown = about and (anyOf(l, SUPPLY_DOWN) or anyOf(l, WEAK_DOWN))
+      if anyOf(l, NERF) then nerfs = nerfs + 1 end
       local demand = anyOf(l, DEMAND_UP)
         or (find(l, "new ", 1, true) and anyOf(l, { "recipe", "pattern", "schematic", "formula", "plans", "design" })) or false
 
       -- topics named in this sentence
       local topics = {}
-      for _, tp in ipairs(ns.Topics) do if anyOf(l, tp.words) then topics[#topics + 1] = tp end end
+      for _, tp in ipairs(ns.Topics) do
+        if anyOf(l, tp.words) then
+          topics[#topics + 1] = tp
+          if tp.event == "raid" or tp.event == "fire" then raids[tp] = true end
+        end
+      end
 
       -- 1. a date with new content -> calendar event
       local when = (content or #topics > 0) and findDate(l, t)
@@ -233,6 +244,17 @@ function ns.ParseAnnouncement(text, src, t)
 
     end
   end
+  -- A post that makes raids easier (several "health reduced", "damage reduced" lines and a
+  -- raid named): raiders need fewer flasks and potions, so less demand for them.
+  if nerfs >= 3 and next(raids) then
+    local mag = math.min(0.12, 0.04 + nerfs * 0.004)
+    for tp in pairs(raids) do
+      local why = format("blue post: %s made easier (%d nerfs): fewer consumables needed", tp.label, nerfs)
+      for _, id in ipairs(topicItems({ cats = { flask = true, potion = true, elixir = true } })) do
+        signal(id, -1, mag, why, tp.label .. ": " .. nerfs .. " encounter nerfs")
+      end
+    end
+  end
   return signals, events
 end
 
@@ -268,7 +290,8 @@ function ns.CleanAnnounceSignals()
       local isZone = sg.reason and find(sg.reason, " farming gets ", 1, true)
       local strong = anyOf(l, SUPPLY_DOWN) or anyOf(l, SUPPLY_UP)
       if isZone and not anyWord(l, RESOURCE) then bad = true
-      elseif sg.reason and find(sg.reason, "less supply", 1, true) and not strong and not anyWord(l, RESOURCE) then bad = true end
+      elseif sg.reason and (find(sg.reason, "less supply", 1, true) or find(sg.reason, "more supply", 1, true))
+        and not sg.watch and not anyWord(l, RESOURCE) then bad = true end
     end
     if bad then dropped = dropped + 1 else keep[#keep + 1] = sg end
   end

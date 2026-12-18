@@ -979,6 +979,45 @@ do
   ns.ClearCache()
   print("named item already falling: ok (" .. string.format("%+.0f%%", p.pct * 100) .. ")")
 end
+-- a post about a reagent moves what's made from it, by its share of the material cost
+do
+  local keepSig, keep = ns.db.signals, {}
+  local now = ns.Now()
+  local ids = { 13468, 13463, 13465, 13512 }
+  for _, i in ipairs(ids) do keep[i] = ns.db.prices[i] end
+  local function hist(i, before, after)
+    ns.db.prices[i] = { { now - 3 * 86400, before }, { now - 5 * 3600, before }, { now - 60, after } }
+  end
+  hist(13468, 150000, 150000); hist(13463, 5000, 5000); hist(13465, 1200, 1200); hist(13512, 365000, 365000)
+  ns.db.signals = { { id = 13468, name = "Black Lotus", kind = "announce", dir = -1, mag = 0.7, conf = 0.42, boost = 2,
+    watch = true, reason = "blue post: easier to get, more supply (named in the post)", src = "Wowhead", t = now - 4 * 3600 } }
+  ns.ClearCache()
+  local p = ns.Predict(13512, 7)
+  local pass
+  for _, r in ipairs(p.reasons) do if r.kind == "pass" then pass = r end end
+  assert(pass and pass.v < -0.15 and pass.text:find("Black Lotus", 1, true), "flask follows its Black Lotus: " .. tostring(pass and pass.v))
+  hist(13512, 365000, 240000)                                       -- the flask already fell past that
+  ns.ClearCache()
+  p = ns.Predict(13512, 7)
+  for _, r in ipairs(p.reasons) do assert(r.kind ~= "pass" or r.v > -0.05, "not counted twice") end
+  ns.db.signals = keepSig
+  for _, i in ipairs(ids) do ns.db.prices[i] = keep[i] end
+  ns.ClearCache()
+  print("reagent pass-through check: ok")
+end
+-- raid nerfs: less demand for consumables, not "harder to get"
+do
+  local post = "Hyjal Summit changes. All enemies' melee damage reduced by 25%. Bandalar health reduced by 20%. " ..
+    "Treants' health reduced by 20%. Thorns aura damage reduced by 15%. Many bosses have too much health."
+  local sigs = ns.ParseAnnouncement(post, "Hotfixes", ns.Now())
+  local flask
+  for _, x in ipairs(sigs) do
+    assert(not (x.reason and x.reason:find("harder to get", 1, true)), "a raid nerf isn't less supply: " .. x.reason)
+    if x.id == 13512 then flask = x end
+  end
+  assert(flask and flask.dir == -1 and flask.reason:find("made easier", 1, true), "fewer flasks needed")
+  print("raid nerf check: ok")
+end
 -- Market tab: the whole house, unpacked only when opened
 do
   local keepMarket = ns.market
