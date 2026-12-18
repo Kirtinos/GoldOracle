@@ -924,7 +924,14 @@ local function sideRow(parent)
     self.badge:SetWidth(max(46, (self.badge.text:GetStringWidth() or 30) + 16))
     self.text:ClearAllPoints(); self.text:SetPoint("TOPLEFT", self.badge:GetWidth() + 8, 0); self.text:SetPoint("TOPRIGHT", 0, 0)
     self.text:SetText(text)
-    self:SetHeight(max(22, (self.text:GetStringHeight() or 16) + 6))
+    -- at most two lines, from the top: a cut-short text otherwise sits centred in the height
+    -- the whole text would need, below its badge
+    local _, size = self.text:GetFont()
+    local twoLines = 2 * ((size or 14) + 3)
+    local h = min(self.text:GetStringHeight() or 16, twoLines)
+    if self.text.SetJustifyV then self.text:SetJustifyV("TOP") end
+    self.text:SetHeight(h)
+    self:SetHeight(max(22, h + 6))
     self:Show()
   end
   return r
