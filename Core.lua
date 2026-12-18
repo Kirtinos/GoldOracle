@@ -11,7 +11,7 @@ local DEFAULTS = {
     watchChat = true, watchSound = false },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.20.7"
+ns.VERSION = "0.20.8"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 

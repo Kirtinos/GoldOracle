@@ -122,3 +122,20 @@ assert pts == [(NOW - 7200, 500), (NOW - 3600, 520)], pts
 assert bf.execute("SELECT COUNT(*) FROM wide WHERE house='2'").fetchone()[0] == 0, "only your own house"
 assert cs.backfill_wide(bf, "o/r", "t", None, get, dl) == 0, "once only"
 print("backfill test: ok")
+
+# Umbral's daily prices fill in the days before an item's first snapshot
+um = sqlite3.connect(":memory:")
+fa.wide_tables(um)
+um.execute("CREATE TABLE ext_daily (item INTEGER, day INTEGER, minp INTEGER, mkt INTEGER, qty INTEGER, PRIMARY KEY (item, day))")
+day0 = NOW - NOW % 86400
+for d in range(20, 2, -1):
+    um.execute("INSERT INTO ext_daily VALUES (?,?,?,?,?)", (55, day0 - d * 86400, 1000 + d, 1000, 30))
+for h in range(48):
+    um.execute("INSERT INTO wide VALUES (?,?,?,?,?)", ("f", 55, NOW - h * 3600, 900, 40))
+text = "\n".join(fa.wide_block(um, "f", NOW))
+grid = [int(x) for x in re.search(r"wideTs = \{([^}]*)\}", text).group(1).split(",")]
+assert grid[0] < NOW - 15 * 86400, "a month back, not two days"
+assert "wideUmbral = true" in text
+ps = unpack(re.search(r'\[55\]="([^"|]*)', text).group(1))
+assert ps[0] and abs(ps[0] - 1020) <= 1, ps[:3]
+print("umbral fill-in test: ok")

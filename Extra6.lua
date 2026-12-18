@@ -220,6 +220,7 @@ local function rows()
   local items = {}
   for _, id in ipairs(ns.MarketIds()) do
     local name = nameOf(id)
+    if not name and q ~= "" then name = knownName(id) end        -- searching: try the game's cache too
     local ln = name and lower[id]
     if name and not ln then ln = name:lower(); lower[id] = ln end
     if q == "" or (ln and ln:find(q, 1, true)) then
@@ -336,7 +337,7 @@ function ns.RefreshMarketUI(quiet)
     local age = (ns.Now() - m.allTs) / 3600
     parts[#parts + 1] = { dot = age > 3 and "warn" or "good", text = string.format("prices %s ago", age < 1 and (floor(age * 60) .. " min") or (floor(age) .. " h")) }
   end
-  win.footer:Set(parts, "Shift-click: big chart")
+  win.footer:Set(parts, (m and m.wideUmbral) and "Older prices: Data by Umbral Market" or "Shift-click: big chart")
   if not quiet then
     if selected then
       local still

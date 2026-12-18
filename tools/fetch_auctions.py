@@ -343,14 +343,29 @@ def wide_block(db, house, now):
     time grid: "price;+3;;price|qty;qty;;qty" in base 36, empty = not listed then, "=" = same
     as the point before, "+x"/"-x" = changed by x/2000. The addon unpacks an item only when you open it."""
     wide_tables(db)
-    grid = [t for (t,) in db.execute("SELECT DISTINCT ts FROM wide WHERE house=? AND ts>=? ORDER BY ts",
-                                     (house, now - WIDE_DAYS))]
+    per_t = {}
+    for i, t, p, q in db.execute("SELECT item, ts, minp, qty FROM wide WHERE house=? AND ts>=?", (house, now - WIDE_DAYS)):
+        per_t.setdefault(i, {})[t] = (p, q)
+    # Before our own snapshots: Umbral Market's daily prices (the one-time past-price import),
+    # one point at midday for each day before an item's first snapshot. So items show about a
+    # month at once instead of only the days since the Market tab came.
+    umbral = False
+    try:
+        for i, day, p, q in db.execute("SELECT item, day, minp, qty FROM ext_daily WHERE day + 43200 >= ?",
+                                       (now - WIDE_DAYS,)):
+            pts = per_t.setdefault(i, {})
+            first = min(pts) if pts else None
+            mid = int(day) + 43200
+            if p and (first is None or mid < first - 6 * 3600) and mid not in pts:
+                pts[mid] = (p, q or 0)
+                umbral = True
+    except Exception:                 # no past-price import yet
+        pass
+    grid = sorted({t for pts in per_t.values() for t in pts})
     if not grid:
         return []
     pos = {t: k for k, t in enumerate(grid)}
-    per = {}
-    for i, t, p, q in db.execute("SELECT item, ts, minp, qty FROM wide WHERE house=? AND ts>=?", (house, now - WIDE_DAYS)):
-        per.setdefault(i, {})[pos[t]] = (p, q)
+    per = {i: {pos[t]: v for t, v in pts.items()} for i, pts in per_t.items()}
 
     def pack(vals, rel):
         """rel: write a change from the point before as "+x"/"-x" in steps of 1/2000 (prices
@@ -375,7 +390,8 @@ def wide_block(db, house, now):
             out.pop()
         return ";".join(out)
 
-    lines = ["  wideTs = {" + ",".join(str(t) for t in grid) + "},", "  wide = {"]
+    lines = ["  wideTs = {" + ",".join(str(t) for t in grid) + "},", f"  wideUmbral = {'true' if umbral else 'false'},",
+             "  wide = {"]
     for i in sorted(per):
         pts = per[i]
         if len(pts) < 2:
