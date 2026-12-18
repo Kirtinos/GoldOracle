@@ -855,6 +855,10 @@ function ns.RowList(parent, x, y, width, opts)
         L.selected = it.key; L:Refresh(); opts.onShift(it)
         return
       end
+      if IsAltKeyDown and IsAltKeyDown() and it.itemID and ns.MarketFind then   -- Alt: the Market tab
+        ns.MarketFind(it.itemID)
+        return
+      end
       if IsShiftKeyDown and IsShiftKeyDown() and it.itemID then
         local link = ns.ItemLink(it.itemID)
         if link and ChatEdit_InsertLink then ChatEdit_InsertLink(link) end

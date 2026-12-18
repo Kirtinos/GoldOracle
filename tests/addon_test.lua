@@ -1073,6 +1073,10 @@ do
   ns.ShowChart(ns.Predict(13468, 7))
   assert(ns.ChartLayer("events") == true, "a normal chart gets its layers back")
   ns.MarketSearch("")
+  ns.MarketFind(13468)
+  assert(ns.MarketSelected() == 13468, "Alt-click finds it in the Market tab")
+  assert(ns.MarketIdFromLink("|cffffffff|Hitem:13468::::::::60:::::|h[Black Lotus]|h|r") == 13468, "id from a link")
+  ns.MarketSearch("")
   -- a name the game sends later is kept and used
   ns.GotName(99001, "Glimmering Test Shard")
   assert(ns.ItemName(99001) == "Glimmering Test Shard", "name kept")

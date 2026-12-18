@@ -431,3 +431,36 @@ function ns.MarketSelect(i)
   selected = list.items[i]; list.selected = selected and selected.key; list:Refresh(); showDetail()
 end
 function ns.MarketSelected() return selected and selected.itemID end
+
+-- Alt-click an item anywhere (bags, bank, chat links, GoldOracle's lists): the Market tab
+-- opens on it.
+function ns.MarketFind(id)
+  if not id then return end
+  if ns.ShowPane then ns.ShowPane("market") elseif not (win and win:IsShown()) then ns.ToggleMarket() end
+  if not win then return end
+  local name = nameOf(id) or knownName(id)
+  if not name then ns.AskName(id) end
+  search:SetText(name or "")
+  ns.RefreshMarketUI(true)
+  local pick
+  for i, it in ipairs(list.items) do if it.itemID == id then pick = i; break end end
+  if pick then
+    ns.MarketSelect(pick)
+  else                                   -- not on the house right now: show it anyway
+    selected = { key = id, itemID = id, title = name }
+    list.selected = nil; list:Refresh(); showDetail()
+  end
+end
+
+local function idFromLink(link)
+  return type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+end
+if hooksecurefunc and HandleModifiedItemClick then
+  hooksecurefunc("HandleModifiedItemClick", function(link)
+    if IsAltKeyDown and IsAltKeyDown() and not (IsShiftKeyDown() or IsControlKeyDown()) then
+      local id = idFromLink(link)
+      if id then ns.MarketFind(id) end
+    end
+  end)
+end
+ns.MarketIdFromLink = idFromLink

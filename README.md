@@ -471,6 +471,7 @@ sold, price or amount listed, and pick an item to see:
 - how many sold in the last 24 hours
 - its day: the cheapest and dearest hours, in your time, with the hours it sells most
 
+**Alt-click** any item (bags, bank, chat links, GoldOracle's lists) to open it here.
 "Track it" adds the item to your tracked list, for forecasts and alerts in the Forecast tab.
 The first time you open the tab, GoldOracle loads the names of items the game hasn't shown you
 yet in the background (the footer counts them down). History builds up from the day you
