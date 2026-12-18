@@ -161,6 +161,39 @@ def pick_house(db, cfg, kind, houses, scans):
     return house
 
 
+def backfill_wide(db, repo, token, only_ids=None, get=_gh, download=_download):
+    """Once: read the hourly snapshots GitHub still keeps (10 days) into the whole-house
+    history (Market tab), oldest first, so every item starts with the days before the update.
+    only_ids: just these artifacts (the PC: the ones it had already imported); None = all.
+    Returns how many snapshots it read."""
+    import fetch_auctions as fa      # here: fetch_auctions imports this module
+    if db.execute("SELECT 1 FROM meta WHERE k='wide_backfill1'").fetchone():
+        return 0
+    n = 0
+    for aid, url, _ in list_snapshots(repo, token, get):
+        if only_ids is not None and aid not in only_ids:
+            continue
+        try:
+            snap = read_snapshot(download(url, token))
+        except Exception as e:           # a damaged or vanished one: skip it
+            print(f"  backfill: skipped a snapshot ({e})")
+            continue
+        ts = int(snap["ts"])
+        facs = snap.get("facs") or ([snap["fac"]] if snap.get("fac") else [])
+        sold_by = {}
+        for h, i, q, _ in snap.get("sold", []):
+            sold_by.setdefault(h, {})[i] = sold_by.get(h, {}).get(i, 0) + (q or 0)
+        for h in facs:
+            rows = [(i, mn, q) for hh, i, mn, mk, q, cnt in snap.get("snap", []) if hh == h]
+            if rows:
+                fa.store_wide(db, h, rows, ts, sold_by.get(h, {}))
+        fa.thin_wide(db, ts)
+        n += 1
+    db.execute("INSERT OR REPLACE INTO meta VALUES ('wide_backfill1', ?)", (str(n),))
+    db.commit()
+    return n
+
+
 def sync(db, cfg, keep_ids, get=_gh, download=_download, scans=None, nscans=None):
     """Download snapshots not seen yet. Returns (added, fac, neu, names, leads): your
     houses (worked out from your own scans when the ruleset has several) and names and
@@ -168,6 +201,17 @@ def sync(db, cfg, keep_ids, get=_gh, download=_download, scans=None, nscans=None
     db.execute("CREATE TABLE IF NOT EXISTS cloud_seen (id INTEGER PRIMARY KEY, ts INTEGER)")
     repo, token = cfg["cloud_repo"], cfg["cloud_token"]
     added = 0
+    # once: the snapshots this PC already imported (before the Market tab) into its history
+    seen = {i for (i,) in db.execute("SELECT id FROM cloud_seen")}
+    if seen:
+        try:
+            n = backfill_wide(db, repo, token, seen, get, download)
+            if n:
+                print(f"  cloud: Market tab history filled in from {n} earlier snapshot(s)")
+        except Exception as e:           # optional: never stop the run for it
+            print(f"  cloud: Market history backfill skipped ({e})")
+    else:
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('wide_backfill1', '0')")   # new PC: nothing to fill
     for aid, url, _ in list_snapshots(repo, token, get):
         if db.execute("SELECT 1 FROM cloud_seen WHERE id=?", (aid,)).fetchone():
             continue

@@ -79,6 +79,15 @@ def build(history_dir, snapshot_path, out_dir, repo_dir, region, faction, rulese
     with gzip.open(snapshot_path, "rt", encoding="utf-8") as fh:
         snap = json.load(fh)
     interest = fa.interest_ids({"addon_dir": repo_dir, "wtf_dir": os.path.join(history_dir, "no-wtf")})
+    # once: the snapshots GitHub still keeps go into the whole-house history (Market tab)
+    token, repo = os.environ.get("GH_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
+    if token and repo:
+        try:
+            n = cloud_sync.backfill_wide(db, repo, token)
+            if n:
+                print(f"  Market history filled in from {n} earlier snapshot(s)")
+        except Exception as e:
+            print(f"  Market history backfill skipped ({e})")
     add_snapshot(db, snap, keep_set(snap, interest))
     fac, neu = snap.get("fac"), snap.get("neu")
     if not fac:

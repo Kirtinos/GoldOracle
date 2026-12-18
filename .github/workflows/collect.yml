@@ -69,6 +69,7 @@ jobs:
           gh release download data --repo "$GITHUB_REPOSITORY" --dir out --pattern "*.lua" --clobber || true
       - name: Build the shared data files
         env:
+          GH_TOKEN: ${{ github.token }}          # reads the kept snapshots once (Market history)
           GO_REGION: ${{ vars.GO_REGION }}
           GO_FACTION: ${{ vars.GO_FACTION }}
         run: python3 tools/cloud_publish.py --history hist --snapshot snapshot.json.gz --out out --repo .

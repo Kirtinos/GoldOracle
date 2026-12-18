@@ -95,3 +95,30 @@ mb = len(out.encode()) / 1e6
 print(f"whole house: 12,000 items, {len(grid)} points each at most -> {mb:.1f} MB in {time.time() - t0:.1f} s")
 assert mb < 12, mb
 print("wide test: ok")
+
+# once: snapshots GitHub still keeps fill the whole-house history (oldest first), then never again
+import cloud_sync as cs  # noqa: E402
+import gzip, io, json, zipfile  # noqa: E401,E402
+
+
+def zipped(ts, price):
+    snap = {"v": 2, "ts": ts, "facs": ["113"], "neus": [], "snap": [["113", 777, price, price, 50, 3], ["2", 777, 1, 1, 1, 1]],
+            "sold": [["113", 777, 4, 4 * price]]}
+    raw = io.BytesIO()
+    with zipfile.ZipFile(raw, "w") as z:
+        z.writestr("snapshot.json.gz", gzip.compress(json.dumps(snap).encode()))
+    return raw.getvalue()
+
+
+arts = {1: zipped(NOW - 7200, 500), 2: zipped(NOW - 3600, 520), 3: zipped(NOW, 530)}
+get = lambda url, token: {"artifacts": [{"id": k, "name": "market-snapshot-%d" % k, "archive_download_url": str(k),
+                                         "created_at": str(k)} for k in arts]}
+dl = lambda url, token: arts[int(url)]
+bf = sqlite3.connect(":memory:")
+bf.execute("CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT)")
+assert cs.backfill_wide(bf, "o/r", "t", {1, 2}, get, dl) == 2       # only the ones already imported
+pts = bf.execute("SELECT ts, minp FROM wide WHERE house='113' AND item=777 ORDER BY ts").fetchall()
+assert pts == [(NOW - 7200, 500), (NOW - 3600, 520)], pts
+assert bf.execute("SELECT COUNT(*) FROM wide WHERE house='2'").fetchone()[0] == 0, "only your own house"
+assert cs.backfill_wide(bf, "o/r", "t", None, get, dl) == 0, "once only"
+print("backfill test: ok")

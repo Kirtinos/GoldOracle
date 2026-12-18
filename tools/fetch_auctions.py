@@ -62,6 +62,7 @@ def sales_cover(db, house, now, span=86400):
     return sum(min(g, t - (now - span)) for t, g in rows)
 KEEP_DAYS = 30                          # the model needs a few weeks of history
 OWN_HOUSE = {}                          # your faction house: the Market tab covers it whole
+SALES_DEBUG = {}                        # what the last record_house saw (printed in GitHub's log)
 TOP_EXTRA = 200                         # also export the 200 biggest sellers by gold
 
 
@@ -438,13 +439,23 @@ def record_house(db, house, listings, ts, keep_ids):
     # 12 h apart: only VERY_LONG ones (12 h+ left). Further apart: not measured at all.
     sold = {}
     left_ok = LONG_LEFT if (gap is not None and gap < 2 * 3600) else ("VERY_LONG",)
+    dbg = SALES_DEBUG
+    dbg.clear()
+    dbg.update(gap=gap, prev=0, kept=0, vanished={}, shrunk=0, by_amount=0, by_amount_units=0, tl_now={})
+    for v in cur.values():
+        dbg["tl_now"][v[3] or "?"] = dbg["tl_now"].get(v[3] or "?", 0) + 1
     if gap is not None and gap < SALES_GAP:
         prev_by_item = {}
         for aid, iid, qty, unit, tl in db.execute("SELECT aid, item, qty, unit, tl FROM prev WHERE house=?", (house,)):
             prev_by_item.setdefault(iid, []).append((aid, qty, unit, tl))
         for iid, rows in prev_by_item.items():
             kept = sum(1 for r in rows if r[0] in cur)
+            dbg["prev"] += len(rows); dbg["kept"] += kept
+            for r in rows:
+                if r[0] not in cur:
+                    dbg["vanished"][r[3] or "?"] = dbg["vanished"].get(r[3] or "?", 0) + 1
             if len(rows) >= 3 and kept < 0.3 * len(rows) and gap < 3 * 3600:
+                dbg["by_amount"] += 1
                 # Most listing IDs changed between snapshots (commodities get new IDs): by ID,
                 # everything would look sold. Compare the amount listed at each price instead.
                 before, after = {}, {}
@@ -456,6 +467,7 @@ def record_house(db, house, listings, ts, keep_ids):
                     d = q - after.get(unit, 0)
                     if d > 0:
                         s = sold.setdefault(iid, [0, 0]); s[0] += d; s[1] += d * unit
+                        dbg["by_amount_units"] += d
                 continue
             for aid, qty, unit, tl in rows:
                 now = cur.get(aid)
@@ -463,6 +475,7 @@ def record_house(db, house, listings, ts, keep_ids):
                     if tl in left_ok:
                         s = sold.setdefault(iid, [0, 0]); s[0] += qty; s[1] += qty * unit
                 elif now[1] < qty:
+                    dbg["shrunk"] += 1
                     d = qty - now[1]
                     s = sold.setdefault(iid, [0, 0]); s[0] += d; s[1] += d * unit
     db.executemany("INSERT INTO sold VALUES (?,?,?,?,?)",
