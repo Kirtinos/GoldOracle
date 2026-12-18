@@ -975,6 +975,12 @@ do
   local items = ns.MarketListItems and ns.MarketListItems() or nil
   ns.MarketSelect(1)
   assert(ns.MarketSelected() == 13468, "search finds Black Lotus")
+  local h, a = ns.MarketHistory(13468)
+  assert(#h == 4 or #h == 5, "history plus today's price")
+  ns.ShowChart(ns.MarketChartData(13468, "Black Lotus", h, a))
+  assert(ns.ChartLayer("events") == false and ns.ChartLayer("volume") == true, "big chart: plain, volume only")
+  ns.ShowChart(ns.Predict(13468, 7))
+  assert(ns.ChartLayer("events") == true, "a normal chart gets its layers back")
   ns.MarketSearch("")
   ns.ToggleMarket()
   ns.market = keepMarket

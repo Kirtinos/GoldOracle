@@ -214,6 +214,12 @@ do
   DUMP(OUT .. "/market" .. suffix .. ".json", { GoldOracleMarket })
   ns.MarketSearch("lotus"); ns.MarketSelect(1); SETTLE()
   DUMP(OUT .. "/market-search" .. suffix .. ".json", { GoldOracleMarket })
+  local h, a = ns.MarketHistory(13468)
+  ns.ShowChart(ns.MarketChartData(13468, "Black Lotus", h, a)); SETTLE(); ns.ShowChart(ns.MarketChartData(13468, "Black Lotus", h, a)); SETTLE()
+  DUMP(OUT .. "/market-big" .. suffix .. ".json", { GoldOracleChart })
+  GoldOracleChart:Hide()
+  ns.MarketSearch(""); ns.market.wide[13463] = nil; ns.MarketSearch("dreamfoil"); ns.MarketSelect(1); SETTLE()
+  DUMP(OUT .. "/market-new" .. suffix .. ".json", { GoldOracleMarket })
   GoldOracleMarket:Hide()
 end
 ns.ShowPane("forecast"); ns.RefreshUI()

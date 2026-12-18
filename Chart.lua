@@ -285,7 +285,7 @@ function ns.Chart(parent, opts)
     table.sort(pts, function(a, b) return a[1] < b[1] end)
     pts = thin(pts)
     if #pts < 2 then
-      self.empty:SetText(series and (p.emptyText or "Not enough history yet.")
+      self.empty:SetText((series or p.emptyText) and (p.emptyText or "Not enough history yet.")
         or "Not enough price history here.\nScan on the auction house, run the companion,\nor zoom out (mouse wheel).")
       if self.vol then self.vol:Hide() end
       return
@@ -868,8 +868,8 @@ local RANGES = { { key = "7", label = "7d", days = 7 }, { key = "30", label = "3
   { key = "90", label = "90d", days = 90 }, { key = "all", label = "All" } }
 
 -- Price 24 hours ago and the 30-day statistics.
-local function stats(id)
-  local h = ns.db.prices[id] or {}
+local function stats(id, hist)
+  local h = hist or ns.db.prices[id] or {}
   local now = ns.Now()
   local s = { n = 0, sum = 0 }
   for _, smp in ipairs(h) do
@@ -1279,7 +1279,7 @@ local function fillMoment(p, pt)
 end
 
 function ns.ChartPicked(pt)          -- a click on the big chart: that moment, or back
-  if not win or not win.p then return end
+  if not win or not win.p or win.p.plain then return end
   if pt then fillMoment(win.p, pt) else fillSide(win.p) end
 end
 
@@ -1323,8 +1323,35 @@ function ns.ShowChart(p, keepView)
     ns.Menu(entries, "Price alert")
   end)
 
+  -- Plain mode (from the Market tab): price and volume only, no events, forecast or side panel.
+  local plain = p.plain and true or false
+  if plain ~= (win.plainMode or false) then
+    win.plainMode = plain
+    if plain then
+      win.savedShow = { events = win.chart.show.events, forecast = win.chart.show.forecast, floor = win.chart.show.floor }
+      win.chart.show.events, win.chart.show.forecast, win.chart.show.floor = false, false, false
+      win.chart.show.volume = true
+    elseif win.savedShow then
+      for k, v in pairs(win.savedShow) do win.chart.show[k] = v end
+    end
+    for k, b in pairs(win.layers) do
+      b:SetShown(not plain or k == "volume"); b:SetSelected(win.chart.show[k] and true or false); b:FitWidth(26)
+    end
+    win.compareBtn:SetShown(not plain)
+    win.side:SetShown(not plain)
+    win.chartCard:SetPoint("BOTTOMRIGHT", plain and -12 or -266, 78)
+    win.confBar:SetShown(not plain)
+  end
+  if plain then
+    win.badge.text:SetText("MARKET")
+    local mc = ns.Color("muted")
+    win.badge.text:SetTextColor(mc[1], mc[2], mc[3])
+    win.badge.box.opts.fill = { mc[1], mc[2], mc[3], 0.16 }; win.badge.box.opts.border = { mc[1], mc[2], mc[3], 0.6 }
+    win.badge.box:Paint(); win.badge:SetWidth((win.badge.text:GetStringWidth() or 30) + 18)
+  end
+
   -- cards
-  local s = stats(p.id)
+  local s = stats(p.id, p.hist)
   local T = win.tiles
   T.now.value:SetText(p.cur and ns.Money(p.cur) or C.muted .. "no price|r")
   if p.cur and s.day and s.day[2] > 0 then
@@ -1342,6 +1369,14 @@ function ns.ShowChart(p, keepView)
   end
   T.range.value:SetText((s.lo and s.hi) and (ns.ShortMoney(s.lo[2]) .. " – " .. ns.ShortMoney(s.hi[2])) or C.muted .. "—|r")
   T.range.sub:SetText((s.lo and s.hi) and ("high " .. date("%b %d", s.hi[1]) .. " · low " .. date("%b %d", s.lo[1])) or "")
+  if plain then
+    T.fc:SetLabel("Sold · 24 hours"); T.fc:SetDot("good")
+    T.fc.value:SetText(p.sold24 and ((p.sold24 > 0 and C.good or C.muted) .. p.sold24 .. "|r") or (C.muted .. "—|r"))
+    T.fc.sub:SetText(p.sold24 and "units, from the hourly snapshots" or "not measured yet")
+    T.conf:SetLabel("Listed now"); T.conf:SetDot("accent2")
+    T.conf.value:SetText(p.listed and tostring(p.listed) or (C.muted .. "—|r"))
+    T.conf.sub:SetText(string.format("%d price points", #(p.hist or {})))
+  else
   T.fc:SetLabel("Forecast · " .. (p.horizon or 7) .. " days")
   T.fc:SetDot(role)
   local fcol = (p.pct or 0) >= 0.04 and C.good or ((p.pct or 0) <= -0.04 and C.bad or C.text)
@@ -1352,7 +1387,9 @@ function ns.ShowChart(p, keepView)
   win.confBar.fillF:SetWidth(max(1, 80 * conf / 100))
   local srcs = 0
   for _ in pairs((function() local k = {}; for _, r in ipairs(p.reasons or {}) do k[r.text] = true end; return k end)()) do srcs = srcs + 1 end
+  T.conf:SetLabel("Confidence")
   T.conf.sub:SetText(srcs > 1 and (srcs .. " signals agree") or (srcs == 1 and "1 signal" or "price trend only"))
+  end
 
   -- chart
   win.p = p
@@ -1361,14 +1398,19 @@ function ns.ShowChart(p, keepView)
   if not keepView then win.chart.picked = false end
   win.chart:SetForecast(p, keepView)
   if not keepView then win.range:Select(nil) end
-  if win.chart.picked then fillMoment(p, win.chart.picked) else fillSide(p) end
+  if plain then win.hint:SetText("scroll: zoom · drag: move · right-click: reset")   -- no side panel
+  elseif win.chart.picked then fillMoment(p, win.chart.picked) else fillSide(p) end
   -- legend, footer
   local A, B, M = C.accent, C.accent2, C.muted
   local fcC = (p.pct or 0) <= -0.04 and C.bad or ((p.pct or 0) >= 0.04 and C.good or C.text)
+  if plain then
+    win.legend:SetText(string.format("%s—|r %sPrice|r    %s %sListed|r", A, M, ns.Glyph("dot", "muted", 9), M))
+  else
   win.legend:SetText(string.format("%s—|r %sPrice|r    %s- -|r %sForecast|r    %s %sEvent|r    %s %sListed|r%s",
     A, M, fcC, M, ns.Glyph("dot", "accent", 9), M, ns.Glyph("dot", "muted", 9), M,
     win.chart:CompareName() and string.format("    %s—|r %s%s (scaled)|r", B, M, win.chart:CompareName()) or ""))
-  local h = ns.db.prices[p.id] or {}
+  end
+  local h = p.hist or ns.db.prices[p.id] or {}
   local last = h[#h]
   local age = last and (ns.Now() - last[1]) or nil
   win.footer:Set({
@@ -1382,6 +1424,7 @@ end
 
 -- Keep an open chart window in step with the Forecast tab (horizon switches, new prices).
 function ns.UpdateChart(p)
+  if win and win.p and win.p.plain then return end     -- a Market chart isn't a forecast
   if not p and win and win:IsShown() and win.p and ns.Predict and type(win.p.id) == "number" then
     p = ns.Predict(win.p.id, win.p.horizon)
   end
@@ -1389,3 +1432,4 @@ function ns.UpdateChart(p)
 end
 
 function ns.ChartShown() return win and win:IsShown() and win.p and win.p.id or nil end
+function ns.ChartLayer(k) return win and win.chart.show[k] end     -- for tests

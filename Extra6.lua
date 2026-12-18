@@ -203,13 +203,13 @@ local function showDetail()
   local id = selected and selected.itemID
   if not id then
     chart:SetForecast(nil); chart:Hide(); dayChart:Set(nil)
+    btn.track:SetText("Track it"); btn.track:SetSelected(false)
     detail:Show({ help = c.muted .. "Every item on your auction house. Search by name, pick one to see 30 days of its price and how many were listed, "
       .. "what sold in the last day, and the hours it's cheapest and dearest. Track an item to get forecasts for it in the Forecast tab.|r", right = -352 })
     return
   end
   local name = nameOf(id) or knownName(id) or ("item " .. id)
-  local h = ns.WideHistory(id) or ns.db.prices[id] or {}
-  local a = (ns.market and ns.market.all and ns.market.all[id]) or {}
+  local h, a = ns.MarketHistory(id)
   local lo, hi
   for _, pt in ipairs(h) do lo = min(lo or pt[2], pt[2]); hi = max(hi or 0, pt[2]) end
   local prof = ns.HourProfile(id)
@@ -220,10 +220,37 @@ local function showDetail()
   if lo and hi and hi > lo then parts[#parts + 1] = c.muted .. "30 days " .. ns.Money(lo) .. " – " .. ns.Money(hi) .. "|r" end
   detail:Show({ itemID = id, name = name, line = table.concat(parts, c.muted .. "  ·  |r"), right = -352 })
   chart:Show()
-  chart:SetForecast({ id = id, name = name, hist = h, horizon = 0, span = 30 * DAY, cur = a[1] })
+  chart:SetForecast(ns.MarketChartData(id, name, h, a))
   dayChart:Set(bh and { prof = prof, hours = bh } or nil)
   local tracked = ns.db.watch[id]
   btn.track:SetText(tracked and "Tracking" or "Track it"); btn.track:SetSelected(tracked and true or false)
+end
+
+-- An item's history for the Market tab: the whole-house points, or your own scans if there
+-- are more of them, with the latest price on top. Also returns its { price, listed, sold24 }.
+function ns.MarketHistory(id)
+  local a = (ns.market and ns.market.all and ns.market.all[id]) or {}
+  local w, own = ns.WideHistory(id), ns.db.prices[id]
+  local src = (own and #own > #(w or {})) and own or w or {}
+  local h = {}
+  for i, pt in ipairs(src) do h[i] = pt end
+  local ts = ns.market and ns.market.allTs
+  if a[1] and ts and (not h[#h] or h[#h][1] < ts - 1800) then h[#h + 1] = { ts, a[1], a[2] } end
+  return h, a
+end
+
+-- What the charts get: price and volume only (the big chart shows it "plain").
+function ns.MarketChartData(id, name, h, a)
+  return { id = id, name = name, hist = h, horizon = 0, span = 30 * DAY, cur = a[1], plain = true,
+    sold24 = a[3], listed = a[2], signal = "MARKET",
+    emptyText = "Only today's price so far.\nThe companion adds a point every hour from now on:\nthe chart fills in over the next hours and days." }
+end
+
+local function openBig()
+  local id = selected and selected.itemID
+  if not id then return end
+  local h, a = ns.MarketHistory(id)
+  ns.ShowChart(ns.MarketChartData(id, nameOf(id) or ("item " .. id), h, a))
 end
 
 function ns.RefreshMarketUI(quiet)
@@ -245,7 +272,7 @@ function ns.RefreshMarketUI(quiet)
     local age = (ns.Now() - m.allTs) / 3600
     parts[#parts + 1] = { dot = age > 3 and "warn" or "good", text = string.format("prices %s ago", age < 1 and (floor(age * 60) .. " min") or (floor(age) .. " h")) }
   end
-  win.footer:Set(parts, "Shift-click: link in chat")
+  win.footer:Set(parts, "Shift-click: big chart")
   if not quiet then
     if selected then
       local still
@@ -279,6 +306,7 @@ local function build()
   list = ns.RowList(win, 12, y - 40, ns.WIN_W - 24, {
     rows = 7, icon = true, cols = COLS,
     onSelect = function(it) selected = it; showDetail() end,
+    onShift = function(it) selected = it; showDetail(); openBig() end, shiftHint = "Shift-click: big chart",
     menu = function(it)
       local id = it.itemID
       return {
@@ -297,6 +325,8 @@ local function build()
   detail:SetPoint("BOTTOMRIGHT", -12, BOT + 40)
   chart = ns.Chart(detail)
   chart:SetPoint("TOPLEFT", 4, -58); chart:SetPoint("BOTTOMRIGHT", -346, 2)
+  chart.show.events, chart.show.forecast, chart.show.floor = false, false, false
+  chart.onPick = function() openBig() end                 -- click the chart: the big one
   dayChart = ns.DayChart(detail)
   dayChart:SetPoint("TOPRIGHT", -10, -10); dayChart:SetPoint("BOTTOMRIGHT", -10, 10); dayChart:SetWidth(330)
 
@@ -309,8 +339,11 @@ local function build()
     ns.db.watch[id] = (not ns.db.watch[id]) or nil
     ns.RefreshMarketUI(); if ns.RefreshUI then ns.RefreshUI() end
   end)
+  btn.big = ns.Button(win, "Big chart", 110, 30, nil, "Big chart", "The price and amount listed in a big window. Clicking the small chart opens it too.")
+  btn.big:SetPoint("LEFT", btn.track, "RIGHT", 6, 0)
+  btn.big:SetScript("OnClick", openBig)
   btn.find = ns.Button(win, "Find on AH", 110, 30, nil, "Find on AH", "Searches the selected item on the auction house. One click, one search.")
-  btn.find:SetPoint("LEFT", btn.track, "RIGHT", 6, 0)
+  btn.find:SetPoint("LEFT", btn.big, "RIGHT", 6, 0)
   btn.find:SetScript("OnClick", function()
     local id = selected and selected.itemID
     if not id or not ns.ahOpen then return end
