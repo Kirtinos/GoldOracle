@@ -1040,6 +1040,55 @@ do
   assert(flask and flask.dir == -1 and flask.reason:find("made easier", 1, true), "fewer flasks needed")
   print("raid nerf check: ok")
 end
+-- the ledger follows the character picked; gold isn't wiped by a 0 read at logout
+do
+  local keepTx = ns.db.money.tx
+  local now = ns.Now()
+  ns.db.money.tx = { { t = now - 60, char = "Mainy", amt = 50000, cat = "loot" }, { t = now - 30, char = "Alty", amt = 700, cat = "loot" } }
+  assert(#ns.MoneyTransactions(now - 3600, "Alty") == 1, "only the alt's")
+  assert(ns.MoneySummary(1, "Alty").inTotal == 700, "the alt's total")
+  assert(ns.MoneySummary(1).inTotal >= 50700, "everyone")
+  ns.db.money.tx = keepTx
+  local gm = GetMoney
+  GetMoney = function() return 320000 end
+  ns.SnapshotChar("gold")
+  local me = ns.CharKey()
+  GetMoney = function() return 0 end
+  ns.loggingOut = true
+  ns.SnapshotChar("bags")
+  assert(ns.db.chars[me].gold == 320000, "logout's 0 ignored")
+  ns.loggingOut, GetMoney = nil, gm
+  print("ledger per character check: ok")
+end
+-- buying: only at the price shown, or not at all
+do
+  local printed = {}
+  local p0 = ns.Print; ns.Print = function(m) printed[#printed + 1] = m end
+  ns.buy = { id = 13463, qty = 2, total = 1000, maxUnit = 500, stage = "quoting" }
+  ns.OnPriceQuote(600, 1200)
+  assert(ns.buy.stage == "none" and printed[1] and printed[1]:find("Not bought", 1, true), "dearer: cancelled")
+  ns.buy = { id = 13463, qty = 2, total = 1000, maxUnit = 500, stage = "quoting" }
+  ns.OnPriceQuote(500, 1000)
+  assert(ns.buy.stage == "confirm", "same price: can confirm")
+  ns.Print = p0
+  ns.buy = nil
+  print("strict buy price check: ok")
+end
+-- a snipe pass shows each deal as soon as its item is searched
+do
+  ns.OperationsBeginScan("Snipe pass")
+  ns.scanning = true
+  local id = 13463
+  local ref = ns.RefValue(id) or 10000
+  ns.OperationsOnListing(id, math.floor(ref * 0.3), 5, "Dreamfoil")
+  ns.OperationsOnListing(id, ref, 50, "Dreamfoil")
+  ns.OperationsItemDone(id)
+  local found = false
+  for _, d in ipairs(ns.SortDeals(false)) do if d.id == id then found = true end end
+  ns.scanning = false
+  assert(found, "the deal is listed before the pass ends")
+  print("live snipe check: ok")
+end
 -- compare: several items at once, picked in a searchable window
 do
   local now = ns.Now()

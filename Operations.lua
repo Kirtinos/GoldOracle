@@ -177,6 +177,24 @@ local function smartNote(id, gotDeal)
   st[id] = s
 end
 
+-- Evaluate one item as soon as its search results are in (a snipe pass shows deals while it
+-- runs, not only at the end).
+local refreshPending = false
+function ns.OperationsItemDone(id)
+  local rows = buf[id]
+  if not rows then return end
+  buf[id] = nil
+  local got = (#rows > 0) and ns.EvaluateDeal(id, rows) or false
+  if ns.scanLabel == "Snipe pass" and ns.SmartNote then ns.SmartNote(id, got) end
+  if got and not refreshPending and C_Timer then
+    refreshPending = true
+    C_Timer.After(0.3, function()
+      refreshPending = false
+      if ns.SortDeals then ns.SortDeals(true) end
+    end)
+  end
+end
+
 local function evaluate(id, rows)
   local o = ns.OpsOpts()
   local name = bufNames[id] or ns.ItemName(id)
@@ -289,6 +307,31 @@ local function score(d)
   local s = (d.roi or 0) * speed
   if d.crash then s = s * 0.25 end
   return s
+end
+
+ns.EvaluateDeal = function(id, rows) return evaluate(id, rows) end
+ns.SmartNote = function(id, got) smartNote(id, got) end
+
+-- Sort the deals and update the window; live = during a scan (no chat summary yet, but a
+-- sound for a new best deal so you can buy it right away).
+function ns.SortDeals(live)
+  local list, now = {}, ns.Now()
+  for key, d in pairs(dealsByKey) do
+    if now - d.t < 3600 then list[#list + 1] = d else dealsByKey[key] = nil end
+  end
+  for _, d in ipairs(list) do d.score = score(d) end
+  table.sort(list, function(a, b) return a.score > b.score end)
+  ns.deals = list
+  if live then
+    local o = ns.OpsOpts()
+    local top = list[1] and (list[1].id .. ":" .. list[1].kind) or nil
+    if top and top ~= ns.liveTop then
+      ns.liveTop = top
+      if o.dealSound and PlaySound then pcall(PlaySound, (SOUNDKIT and SOUNDKIT.AUCTION_WINDOW_OPEN) or 5274) end
+    end
+    if ns.RefreshOperationsUI then ns.RefreshOperationsUI() end
+  end
+  return list
 end
 
 function ns.OperationsEndScan()

@@ -2,6 +2,7 @@
 -- Every purchase and cancel is one click = one call to the game, made first thing in
 -- the click handler (Forever blocks protected calls if the button changes before them).
 local _, ns = ...
+local floor = math.floor
 
 local TABS = { "Snipes", "Arbitrage", "Undercuts", "Resets", "Sell bags" }
 local win, rows, detail, tabBtns, leftBtn, findBtn, actBtn, topBtn, setBtn
@@ -52,14 +53,20 @@ function ns.OnBuyResults(id, isCommodity)
   ns.RefreshOperationsUI()
 end
 
+-- The game's price for the amount you asked for. It must be what you were shown (or less),
+-- or nothing is bought: the purchase is cancelled straight away.
 function ns.OnPriceQuote(unitPrice, totalPrice)
   local b = ns.buy
   if not b or b.stage ~= "quoting" then return end
   b.quoteUnit, b.quoteTotal = unitPrice, totalPrice
-  if unitPrice and unitPrice <= b.maxUnit * 1.02 and totalPrice <= ns.SpendCap() then
+  if totalPrice and totalPrice <= (b.total or 0) + 1 and totalPrice <= ns.SpendCap() then
     b.stage = "confirm"
   else
-    b.stage = "moved"
+    pcall(C_AuctionHouse.CancelCommoditiesPurchase)
+    ns.Print(string.format("Not bought: %d x %s now cost %s, not the %s shown (someone bought the cheap ones first).",
+      b.qty, nameOf(b.id), ns.Money(totalPrice or 0), ns.Money(b.total or 0)))
+    b.stage = "none"
+    if ns.DropDeal then ns.DropDeal(b.id) end
   end
   ns.RefreshOperationsUI()
 end
@@ -97,9 +104,10 @@ function ns.BuyStep()
     C_AuctionHouse.StartCommoditiesPurchase(b.id, b.qty)
     b.stage = "quoting"
   elseif b.stage == "ready" and not b.commodity and b.aid then
-    C_AuctionHouse.PlaceBid(b.aid, b.total)
+    C_AuctionHouse.PlaceBid(b.aid, b.total)               -- that one auction, at exactly its buyout
     b.stage = "done"
-    ns.Print(string.format("Bought %s for %s.", nameOf(b.id), ns.Money(b.total)))
+    ns.Print(b.qty > 1 and string.format("Bought %d x %s for %s (%s each).", b.qty, nameOf(b.id), ns.Money(b.total), ns.Money(floor(b.total / b.qty)))
+      or string.format("Bought %s for %s.", nameOf(b.id), ns.Money(b.total)))
   elseif b.stage == "confirm" then
     C_AuctionHouse.ConfirmCommoditiesPurchase(b.id, b.qty)
     b.stage = "buying"
@@ -158,7 +166,10 @@ local function actionLabel()
   if not b or not selected or b.id ~= selected.id then return "Find it first", false end
   if b.stage == "searching" then return "Searching...", false end
   if b.stage == "none" then return "Nothing at that price", false end
-  if b.stage == "ready" then return "Buy " .. b.qty .. " for " .. ns.Money(b.total), true end
+  if b.stage == "ready" then
+    return b.qty > 1 and string.format("Buy %d for %s (%s each)", b.qty, ns.ShortMoney(b.total), ns.ShortMoney(b.total / b.qty))
+      or ("Buy for " .. ns.Money(b.total)), true
+  end
   if b.stage == "quoting" then return "Getting price...", false end
   if b.stage == "confirm" then return "Confirm " .. ns.Money(b.quoteTotal), true end
   if b.stage == "moved" then return "Price moved: cancel", true end
@@ -192,7 +203,7 @@ local function rowsFor(t)
     for _, d in ipairs(ns.deals) do
       items[#items + 1] = { key = d.id .. ":" .. d.kind, itemID = d.id, data = d, title = d.name, cols = {
         name = d.name or nameOf(d.id), kind = kindBadge(d),
-        buy = string.format("%d × %s", d.qty, ns.Money(d.maxUnit)),
+        buy = string.format("%s %s(%d)|r", ns.ShortMoney(d.cost or d.qty * d.maxUnit), c.muted, d.qty),
         resell = d.relist and ns.Money(d.relist) or c.muted .. "–|r",
         profit = c.good .. "+" .. ns.Money(d.profit) .. "|r",
         roi = string.format("%s%.0f%%|r", c.good, (d.roi or 0) * 100),
@@ -287,7 +298,7 @@ local function showDetail()
     detail:Show({
       itemID = d.id, name = d.name or nameOf(d.id),
       badge = d.typo and "TYPO" or "GOOD DEAL", badgeRole = d.typo and "bad" or "good",
-      line = string.format("Buy %d × %s%s%s", d.qty, ns.Money(d.maxUnit),
+      line = string.format("Buy %d for %s %s(up to %s each)|r%s%s", d.qty, ns.Money(d.cost or d.qty * d.maxUnit), c.muted, ns.Money(d.maxUnit),
         ref and (c.muted .. " · normally|r " .. ns.Money(ref)) or "",
         under and string.format(" %s·|r %s%.0f%% under|r", c.muted, c.good, under * 100) or ""),
       rows = rows,
@@ -413,7 +424,7 @@ local function menuFor(it)
 end
 
 local COLS = {
-  { { key = "name", label = "Item", w = 198 }, { key = "kind", label = "Type", w = 66 }, { key = "buy", label = "Buy", w = 116, justify = "RIGHT" },
+  { { key = "name", label = "Item", w = 198 }, { key = "kind", label = "Type", w = 66 }, { key = "buy", label = "You pay", w = 116, justify = "RIGHT" },
     { key = "resell", label = "Resell at", w = 84, justify = "RIGHT" }, { key = "profit", label = "Profit", w = 84, justify = "RIGHT" },
     { key = "roi", label = "Return", w = 58, justify = "RIGHT" }, { key = "days", label = "Sells in", w = 58, justify = "RIGHT" },
     { key = "deal", label = "Deal", w = 84, padL = 14 } },

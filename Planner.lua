@@ -45,7 +45,9 @@ function ns.SnapshotChar(what)
   local db = ns.db
   local c = db.chars[charKey()] or { gold = 0, bags = {}, bank = {} }
   db.chars[charKey()] = c
-  c.gold = GetMoney and GetMoney() or c.gold
+  -- the game can report 0 gold while logging out: keep the last real amount then
+  local g = GetMoney and GetMoney()
+  if g and not (ns.loggingOut and g == 0) then c.gold = g end
   c.t = ns.Now()
   if UnitClass then local _, cls = UnitClass("player"); c.class = cls or c.class end
   if what == "bags" or what == "all" then c.bags = readBags({ 0, 1, 2, 3, 4 }) end

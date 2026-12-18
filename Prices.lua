@@ -80,6 +80,7 @@ function ns.OnCommodityResults(itemID)
   if cheapest then ns.RecordPrice(itemID, cheapest, nil, listed) end
   if ns.RecordDepth then ns.RecordDepth(itemID, rows) end
   if ns.OnBuyResults then ns.OnBuyResults(itemID, true) end
+  if ns.scanning and ns.OperationsItemDone then ns.OperationsItemDone(itemID) end    -- show its deal now
   if not ns.scanning and ns.OperationsEndScan then ns.OperationsEndScan() end
 end
 
@@ -102,6 +103,7 @@ function ns.OnItemResults(itemKey)
   if best then ns.RecordPrice(itemKey.itemID, best, nil, listed) end
   if ns.RecordDepth then ns.RecordDepth(itemKey.itemID, rows) end
   if ns.OnBuyResults then ns.OnBuyResults(itemKey.itemID, false) end
+  if ns.scanning and ns.OperationsItemDone then ns.OperationsItemDone(itemKey.itemID) end
   if not ns.scanning and ns.OperationsEndScan then ns.OperationsEndScan() end
 end
 
@@ -189,7 +191,12 @@ local function sendNext()
     return
   end
   if not ns.ahOpen then queue = {}; if ns.ProgressDone then ns.ProgressDone("Stopped: auction house closed") end; return end
-  if C_AuctionHouse.IsThrottledMessageSystemReady and not C_AuctionHouse.IsThrottledMessageSystemReady() then return end
+  if C_AuctionHouse.IsThrottledMessageSystemReady then
+    if not C_AuctionHouse.IsThrottledMessageSystemReady() then return end
+  elseif GetTime and ns.lastSearch and GetTime() - ns.lastSearch < 0.7 then
+    return                                    -- no readiness signal: keep the old safe pace
+  end
+  ns.lastSearch = GetTime and GetTime() or 0
   local id = table.remove(queue, 1)
   if ns.scanLabel == "Snipe pass" then
     local s = ns.db.snipeStats[id] or { passes = 0, deals = 0 }
@@ -222,7 +229,8 @@ function ns.ScanIDs(ids, label)
   else
     ns.Print(string.format("%s: checking %d items (about %d s)...", label, #queue, math.ceil(#queue * 0.7)))
   end
-  if not ticker then ticker = C_Timer.NewTicker(0.7, sendNext) end   -- under 100 searches/minute
+  -- as fast as the game lets searches through (it says when it's ready), checked 4 times a second
+  if not ticker then ticker = C_Timer.NewTicker(0.25, sendNext) end
 end
 
 function ns.ScanWatchlist(farmsToo)

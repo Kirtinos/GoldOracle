@@ -213,7 +213,7 @@ local function entryName(e)
   if n and n ~= "" then e.name = n; return n end
   return e.id and ("item " .. e.id) or "unknown item"
 end
-function ns.LedgerReport(days)
+function ns.LedgerReport(days, who)
   local from = days and (ns.Now() - days * DAY) or 0
   local r = { income = 0, cut = 0, spent = 0, profit = 0, byStrat = {}, byChar = {}, items = {} }
   local function item(name)
@@ -225,7 +225,7 @@ function ns.LedgerReport(days)
     return it
   end
   for _, e in ipairs(L().events) do
-    if e.t >= from then
+    if e.t >= from and (not who or (e.char or "?"):gsub(" %(.*%)$", "") == who) then
       local it = item(entryName(e))
       it.id = it.id or e.id
       local ck = e.char or "?"                 -- older entries may have no character
@@ -327,7 +327,7 @@ local CAT_ICON = {
 }
 
 -- Which character the net worth shows (nil = all).
-local function worthChar() return ns.db.opts.worthChar end
+local function worthChar() return ns.db.opts.worthChar end   -- the character picked (nil = all)
 
 -- Net worth points for everyone, or for one character. Before a character's own record
 -- starts, its gold is rebuilt from the ledger's transactions (items valued as of the first
@@ -390,7 +390,7 @@ local function showPicker()
     local f = CreateFrame("Frame", "GoldOracleWorthPicker", UIParent)
     f:SetFrameStrata("TOOLTIP")
     f.box = ns.Box(f, { radius = 14, fill = "solid", border = "selBorder" })
-    f.title = ns.Text(f, "GoldOracleFont_Label"); f.title:SetPoint("TOPLEFT", 14, -10); f.title:SetText("Show net worth for")
+    f.title = ns.Text(f, "GoldOracleFont_Label"); f.title:SetPoint("TOPLEFT", 14, -10); f.title:SetText("Show the ledger for")
     f.rows, f.sep = {}, f:CreateTexture(nil, "ARTWORK")
     f.note = ns.Text(f, "GoldOracleFont_Small"); f.note:SetJustifyH("LEFT")
     f.note:SetText("Every character you've logged in\nwith GoldOracle on")
@@ -529,7 +529,7 @@ end
 
 local function txItems()
   local from = range and (ns.Now() - range * 86400) or 0
-  local out, tx = {}, ns.MoneyTransactions(from)
+  local out, tx = {}, ns.MoneyTransactions(from, worthChar())
   for i = #tx, 1, -1 do
     local x = tx[i]
     local cat = ns.MoneyCatByKey[x.cat]
@@ -541,7 +541,7 @@ local function txItems()
 end
 
 local function itemItems()
-  local r = ns.LedgerReport(range)
+  local r = ns.LedgerReport(range, worthChar())
   local list = {}
   for _, it in pairs(r.items) do
     if it.sold > 0 or it.bought > 0 or it.expired > 0 or it.cancelled > 0 then list[#list + 1] = it end
@@ -625,8 +625,8 @@ end
 function ns.RefreshLedgerUI()
   if not win or not win:IsShown() then return end
   local C = ns.C
-  local sum = ns.MoneySummary(range)
-  local per = range and (range .. " days") or "all time"
+  local sum = ns.MoneySummary(range, worthChar())          -- one character, when one is picked
+  local per = (range and (range .. " days") or "all time") .. (worthChar() and (" · " .. worthChar()) or "")
   tiles.inT:SetLabel("Money in · " .. per); tiles.outT:SetLabel("Money out · " .. per); tiles.net:SetLabel("Net · " .. per)
   tiles.inT.value:SetText(money(sum.inTotal, true))
   tiles.outT.value:SetText(money(-sum.outTotal, true))

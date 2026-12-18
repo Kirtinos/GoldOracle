@@ -169,7 +169,8 @@ end
 -- Every gold change since `from`, oldest first: the record above, plus auction sales and
 -- purchases from the older ledger (mail) for the time before this record started, so
 -- nothing is counted twice.
-function ns.MoneyTransactions(from)
+-- who: one character's transactions only (the Ledger's character picker); nil = everyone
+function ns.MoneyTransactions(from, who)
   from = from or 0
   local since = ns.db.money.since or ns.Now()
   local out = {}
@@ -186,6 +187,11 @@ function ns.MoneyTransactions(from)
     end
   end
   for _, x in ipairs(ns.db.money.tx) do if x.t >= from then out[#out + 1] = x end end
+  if who then
+    local mine = {}
+    for _, x in ipairs(out) do if x.char == who then mine[#mine + 1] = x end end
+    out = mine
+  end
   table.sort(out, function(a, b) return a.t < b.t end)
   return out
 end
@@ -236,10 +242,10 @@ function ns.RecordWorth(force)
 end
 
 -- Totals by category since `days` ago (nil = all time).
-function ns.MoneySummary(days)
+function ns.MoneySummary(days, who)
   local from = days and (ns.Now() - days * 86400) or 0
   local s = { inTotal = 0, outTotal = 0, cats = {}, byChar = {}, n = 0 }
-  for _, x in ipairs(ns.MoneyTransactions(from)) do
+  for _, x in ipairs(ns.MoneyTransactions(from, who)) do
     do
       s.n = s.n + 1
       s.cats[x.cat] = (s.cats[x.cat] or 0) + x.amt
