@@ -772,11 +772,22 @@ function ns.ShowLink(url, label)
     if f.title.SetWordWrap then f.title:SetWordWrap(false) end
     f.eb = ns.EditBox(f, 508, 30); f.eb:SetPoint("TOPLEFT", 16, -60)
     f.eb:SetScript("OnTextChanged", function(self, user) if user then self:SetText(f.url); self:HighlightText() end end)
-    f.eb:SetScript("OnEscapePressed", function() f:Hide() end)
-    f.eb:SetScript("OnEnterPressed", function() f:Hide() end)
+    -- Escape mustn't close it (or, passed on, the addon's windows): only the x or a click
+    -- outside does. Escape and Enter just leave the text box.
+    f.eb:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    f.eb:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    for i = #UISpecialFrames, 1, -1 do
+      if UISpecialFrames[i] == "GoldOracleLinkBox" then table.remove(UISpecialFrames, i) end
+    end
+    f.watch = CreateFrame("Frame")
+    if pcall(f.watch.RegisterEvent, f.watch, "GLOBAL_MOUSE_DOWN") then
+      f.watch:SetScript("OnEvent", function()
+        if f:IsShown() and not f:IsMouseOver() and not f.justOpened then f:Hide() end
+      end)
+    end
     f.eb:HookScript("OnEditFocusGained", function(self) self:HighlightText() end)
     f.hint = ns.Text(f, "GoldOracleFont_Muted"); f.hint:SetPoint("TOPLEFT", 18, -102)
-    f.hint:SetText("Press Ctrl+C to copy, then paste it in your browser. Esc closes this.")
+    f.hint:SetText("Press Ctrl+C to copy, then paste it in your browser. Click outside or x to close.")
     linkBox = f
   end
   label = (label or "Blizzard post"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
@@ -784,5 +795,8 @@ function ns.ShowLink(url, label)
   linkBox.title:SetText(label)
   linkBox.eb:SetText(url)
   linkBox:Show(); linkBox:Raise()          -- also when it was already open behind something
+  -- the click that opened it mustn't count as a click outside
+  linkBox.justOpened = true
+  C_Timer.After(0.1, function() linkBox.justOpened = false end)
   linkBox.eb:SetFocus(); linkBox.eb:HighlightText()
 end
