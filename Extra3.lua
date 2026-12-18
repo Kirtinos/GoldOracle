@@ -41,7 +41,7 @@ local function DayChart(parent)
   c.plot = CreateFrame("Frame", nil, c)
   c.plot:SetPoint("TOPLEFT", 10, -26); c.plot:SetPoint("BOTTOMRIGHT", -10, 20)
   c.empty = ns.Text(c, "GoldOracleFont_Muted"); c.empty:SetPoint("CENTER", 0, -4)
-  c.bars, c.lines, c.hours, c.p = {}, {}, {}, false
+  c.bars, c.lines, c.hours, c.p, c.emptyText = {}, {}, {}, false, false
   for i = 1, 24 do
     c.bars[i] = c.plot:CreateTexture(nil, "BORDER")
     if i < 24 then c.lines[i] = c.plot:CreateLine(nil, "ARTWORK"); c.lines[i]:SetThickness(2) end
@@ -71,7 +71,7 @@ local function DayChart(parent)
     else put(t1, a * step, pw); put(t2, 0, (b + 1) * step) end
   end
 
-  function c:Set(p) self.p = p or false; self:Draw() end
+  function c:Set(p, emptyText) self.p = p or false; self.emptyText = emptyText or false; self:Draw() end
   function c:Draw()
     local p = self.p
     local S = ns.Skin
@@ -82,7 +82,7 @@ local function DayChart(parent)
     for _, t in ipairs({ self.buyZone, self.sellZone, self.buyZone2, self.sellZone2, self.nowLine, self.buyDot, self.sellDot, self.buyTag, self.sellTag }) do t:SetShown(show) end
     if not p then
       self.legend:SetText("")
-      self.empty:SetText("Pick an item to see its day")
+      self.empty:SetText(self.emptyText or "Pick an item to see its day")
       return
     end
     self.empty:SetText("")

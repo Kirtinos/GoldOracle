@@ -320,10 +320,13 @@ function ns.Chart(parent, opts)
     -- grid and labels
     if not compact then
       local rows = 4
+      local lastText
       for i = 0, rows do
         local v = lo + (hi - lo) * i / rows
         seg(0, Y(v), W, Y(v), { tint[1], tint[2], tint[3], 0.08 }, 1)
-        label(shortMoney(v), "LEFT", W + 8, Y(v), "LEFT")
+        local t = shortMoney(v)
+        if t ~= lastText then label(t, "LEFT", W + 8, Y(v), "LEFT") end   -- tiny ranges: no "2c 2c 2c"
+        lastText = t
       end
       -- dates under the plot; a day that repeats shows its time instead ("Wed 16", "12:00")
       local span = t1 - t0

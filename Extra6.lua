@@ -72,7 +72,7 @@ end
 -- Names ------------------------------------------------------------------------------
 -- The game knows an item's name once it has loaded it: ask for the ones we don't know a few
 -- at a time in the background and keep them (ns.db.mnames), so search works for everything.
-local loader
+local loader, win            -- win: the tab (made further down)
 -- A real name, or nil: the game can answer "" for an item it hasn't loaded yet.
 local function real(n) if type(n) == "string" and n ~= "" then return n end end
 local function nameOf(id) return real(ns.ItemName(id)) end
@@ -100,28 +100,39 @@ function ns.MarketNamesLeft()
   return left
 end
 
+-- In passes: ask for every unknown name, then go round again for the ones that didn't come
+-- back (the game drops requests when asked for too many). Stops when a pass finds no new
+-- names twice in a row, or the tab closes.
 function ns.LoadMarketNames(onDone)
   ns.db.mnames = ns.db.mnames or {}
   for id, n in pairs(ns.db.mnames) do if not real(n) then ns.db.mnames[id] = nil end end   -- blanks saved earlier
-  if loader then return end
-  local todo = {}
-  for _, id in ipairs(ns.MarketIds()) do if not knownName(id) then todo[#todo + 1] = id end end
-  if #todo == 0 then if onDone then onDone() end return end
-  local i = 0
-  loader = C_Timer and C_Timer.NewTicker and C_Timer.NewTicker(0.25, function(t)
-    for _ = 1, 60 do                                     -- 240 a second: gentle on the game
+  if loader or not (C_Timer and C_Timer.NewTicker) then return end
+  local todo, i, stale, before = nil, 0, 0, nil
+  local function newPass()
+    todo, i = {}, 0
+    for _, id in ipairs(ns.MarketIds()) do if not knownName(id) then todo[#todo + 1] = id end end
+    if before and #todo >= before then stale = stale + 1 else stale = 0 end
+    before = #todo
+    return #todo > 0 and stale < 2
+  end
+  if not newPass() then if onDone then onDone() end return end
+  loader = C_Timer.NewTicker(0.25, function(t)
+    if not (win and win:IsShown()) then t:Cancel(); loader = nil; return end
+    for _ = 1, 40 do                                     -- 160 a second: gentle on the game
       i = i + 1
       local id = todo[i]
       if not id then
-        t:Cancel(); loader = nil
-        if onDone then onDone() end
+        if not newPass() then
+          t:Cancel(); loader = nil
+          if onDone then onDone() end
+        end
         return
       end
       if not knownName(id) and C_Item and C_Item.RequestLoadItemDataByID then
         pcall(C_Item.RequestLoadItemDataByID, id)
       end
     end
-    if ns.RefreshMarketUI and i % 600 < 60 then ns.RefreshMarketUI(true) end
+    if ns.RefreshMarketUI and i % 400 < 40 then ns.RefreshMarketUI(true) end
   end)
 end
 
@@ -143,7 +154,7 @@ ev:SetScript("OnEvent", function(_, _, id, ok)
 end)
 
 -- The tab ----------------------------------------------------------------------------
-local win, list, detail, chart, dayChart, search, sortSeg
+local list, detail, chart, dayChart, search, sortSeg
 local selected
 local sortKey = "sold"
 local btn = {}
@@ -165,6 +176,7 @@ local function rows()
   local items = {}
   for _, id in ipairs(ns.MarketIds()) do
     local name = nameOf(id)
+    if not name and q == "" and #items < SHOW then name = knownName(id) end   -- the rows shown: ask now
     if q == "" or (name and name:lower():find(q, 1, true)) then
       local a = all[id] or {}
       items[#items + 1] = { id = id, name = name, price = a[1], listed = a[2], sold = a[3] }
@@ -221,7 +233,8 @@ local function showDetail()
   detail:Show({ itemID = id, name = name, line = table.concat(parts, c.muted .. "  ·  |r"), right = -352 })
   chart:Show()
   chart:SetForecast(ns.MarketChartData(id, name, h, a))
-  dayChart:Set(bh and { prof = prof, hours = bh } or nil)
+  dayChart:Set(bh and { prof = prof, hours = bh } or nil,
+    "Its day needs about 4 days of hourly prices:\nit fills in by itself as the companion runs.")
   local tracked = ns.db.watch[id]
   btn.track:SetText(tracked and "Tracking" or "Track it"); btn.track:SetSelected(tracked and true or false)
 end
