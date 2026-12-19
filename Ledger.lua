@@ -44,31 +44,46 @@ local function addEvent(ev)
   ev.char = ev.char or charName()
   local list = L().events
   list[#list + 1] = ev
-  if ns.ClearCache then ns.ClearCache("ledger30") end
+  if ns.ClearCache then ns.ClearCache("ledger30"); ns.ClearCache("flips") end
   while #list > MAX_EVENTS do table.remove(list, 1) end
 end
 
 -- Stock you hold, by where it came from. Sales use bought stock first (so flips show
 -- their real profit), then crafted, then looted.
+-- Keep legacy pooled inventory untouched. Only attribute lots with a known owner.
+function ns.TradeStock()
+  local l = L()
+  l.byOwner = l.byOwner or {}
+  local owner = charName()
+  l.byOwner[owner] = l.byOwner[owner] or {}
+  return l.byOwner[owner]
+end
+
 function ns.LedgerAcquire(name, how, qty, cost)
   if not name or not qty or qty <= 0 then return end
-  local b = L().stock[name] or { bought = 0, cost = 0, crafted = 0, looted = 0 }
-  if how == "bought" then b.bought = b.bought + qty; b.cost = b.cost + (cost or 0)
+  local stock = ns.TradeStock()
+  local b = stock[name] or { bought = 0, cost = 0, crafted = 0, looted = 0, lots = {} }
+  if how == "bought" then
+    b.bought, b.cost = b.bought + qty, b.cost + (cost or 0)
+    b.lots[#b.lots + 1] = { t = ns.Now(), qty = qty, cost = cost or 0, id = idFor(name) }
   elseif how == "crafted" then b.crafted = b.crafted + qty
   else b.looted = b.looted + qty end
-  L().stock[name] = b
+  stock[name] = b
 end
 
 local function consume(name, qty)
-  local b = L().stock[name]
+  local b = ns.TradeStock()[name]
   local out = {}
-  if not b then out[#out + 1] = { strat = "unknown", qty = qty, cost = 0 }; return out end
+  if not b then return { { strat = "unknown", qty = qty, cost = 0 } } end
   local left = qty
-  if b.bought > 0 then
-    local take = math.min(left, b.bought)
-    local unitCost = b.cost / b.bought
-    out[#out + 1] = { strat = "flipped", qty = take, cost = unitCost * take }
-    b.bought = b.bought - take; b.cost = b.cost - unitCost * take; left = left - take
+  while left > 0 and b.lots[1] do
+    local lot = b.lots[1]
+    local take = math.min(left, lot.qty)
+    local cost = lot.cost * take / lot.qty
+    out[#out + 1] = { strat = cost > 0 and "flipped" or "unknown", qty = take, cost = cost, held = ns.Now() - lot.t }
+    b.bought, b.cost, left = b.bought - take, b.cost - cost, left - take
+    lot.cost, lot.qty = lot.cost - cost, lot.qty - take
+    if lot.qty == 0 then table.remove(b.lots, 1) end
   end
   for _, k in ipairs({ "crafted", "looted" }) do
     if left > 0 and b[k] > 0 then
@@ -109,12 +124,16 @@ function ns.ScanMail()
   if not GetInboxNumItems then return end
   if not PAT.sold then buildPatterns() end
   local n = GetInboxNumItems()
-  local added = 0
+  local added, copies = 0, {}
   for i = 1, n do
     local _, _, _, subject, money, _, daysLeft = GetInboxHeaderInfo(i)
     if subject then
       local key, hour = mailKey(subject, money, daysLeft)
-      if not seen(key, hour) then
+      local legacy = seen(key, hour)
+      local base = charName() .. "|" .. key .. "|" .. hour
+      copies[base] = (copies[base] or 0) + 1
+      key = charName() .. "|" .. key .. "|" .. copies[base]
+      if not seen(key, hour) and not (legacy and copies[base] == 1) then
         local handled = false
         local name = subject:match(PAT.sold)
         if name then
@@ -126,7 +145,7 @@ function ns.ScanMail()
             cost = cost + p.cost
             addEvent({ type = "sold", name = itemName, id = idFor(itemName), qty = p.qty,
               gross = gross * p.qty / count, cut = cut * p.qty / count,
-              net = net * p.qty / count, cost = p.cost, strat = p.strat, buyer = buyer })
+              net = net * p.qty / count, cost = p.cost, strat = p.strat, held = p.held, buyer = buyer })
           end
           handled = true
         end
@@ -159,6 +178,7 @@ function ns.ScanMail()
   if added > 0 then
     ns.Print(string.format("Ledger: %d auction mail(s) recorded. /go ledger", added))
     if ns.RefreshLedgerUI then ns.RefreshLedgerUI() end
+    if ns.RefreshToday then ns.RefreshToday() end
   end
 end
 
@@ -215,7 +235,7 @@ local function entryName(e)
 end
 function ns.LedgerReport(days, who)
   local from = days and (ns.Now() - days * DAY) or 0
-  local r = { income = 0, cut = 0, spent = 0, profit = 0, byStrat = {}, byChar = {}, items = {} }
+  local r = { realized = 0, income = 0, cut = 0, spent = 0, profit = 0, byStrat = {}, byChar = {}, items = {} }
   local function item(name)
     local it = r.items[name]
     if not it then
@@ -234,6 +254,11 @@ function ns.LedgerReport(days, who)
       if e.type == "sold" then
         r.income = r.income + e.net; r.cut = r.cut + (e.cut or 0)
         it.sold = it.sold + e.qty; it.net = it.net + e.net; it.cost = it.cost + (e.cost or 0)
+        if e.strat == "flipped" and (e.cost or 0) > 0 then
+          local gain = e.net - e.cost
+          r.realized = r.realized + gain
+          it.realized = (it.realized or 0) + gain
+        end
         local sk = e.strat or "unknown"
         local st = r.byStrat[sk] or { net = 0, cost = 0, qty = 0 }
         st.net = st.net + e.net; st.cost = st.cost + (e.cost or 0); st.qty = st.qty + e.qty
@@ -246,28 +271,30 @@ function ns.LedgerReport(days, who)
       elseif e.type == "cancelled" then it.cancelled = it.cancelled + e.qty end
     end
   end
-  r.profit = r.income - r.spent
+  r.cashFlow = r.income - r.spent
+  r.profit = r.realized
   return r
 end
 
 -- Your own sell-through for one item over 30 days: share of what left the AH that sold.
 function ns.MySellThrough(name)
   if not name then return nil end
-  local it = ns.Cached("ledger30", 20, ns.LedgerReport, 30).items[name]
+  local it = ns.Cached("ledger30", 20, ns.LedgerReport, 30, ns.CharKey()).items[name]
   if not it then return nil end
   local out = it.sold + it.expired + it.cancelled
   if out == 0 then return nil end
   return it.sold / out, it.sold, out
 end
 
-local STRAT = { flipped = "Flipping", crafted = "Crafting", looted = "Farming / loot", unknown = "Older stock" }
+local STRAT = { flipped = "Flipping", crafted = "Crafting", looted = "Loot", unknown = "Older stock" }
 
 function ns.LedgerLines(days)
   local r = ns.LedgerReport(days)
   local out = {}
   out[#out + 1] = string.format("|cffffc84d%s|r", days and ("Last " .. days .. " days") or "All time")
-  out[#out + 1] = string.format("Sales after cut: |cffffffff%s|r   Spent buying: %s   Net: |cff66e07a%s|r   (AH cut paid: %s)",
-    ns.Money(r.income), ns.Money(r.spent), ns.Money(r.profit), ns.Money(r.cut))
+  out[#out + 1] = string.format("Sales after cut: |cffffffff%s|r   Spent buying: %s   Cash flow: |cff66e07a%s|r   (AH cut paid: %s)",
+    ns.Money(r.income), ns.Money(r.spent), ns.Money(r.cashFlow), ns.Money(r.cut))
+  out[#out + 1] = "Realized flip profit: " .. ns.Money(r.realized)
   out[#out + 1] = " "
   out[#out + 1] = "|cffffc84dBy strategy|r"
   for k, st in pairs(r.byStrat) do
@@ -286,12 +313,12 @@ function ns.LedgerLines(days)
   for _, it in pairs(r.items) do list[#list + 1] = it end
   table.sort(list, function(a, b) return (a.net - a.cost) > (b.net - b.cost) end)
   out[#out + 1] = " "
-  out[#out + 1] = "|cffffc84dTop items|r  (profit, sold, your sell-through)"
+  out[#out + 1] = "|cffffc84dTop items|r  (flip profit, sold, your sell-through)"
   for i = 1, math.min(12, #list) do
     local it = list[i]
     local left = it.sold + it.expired + it.cancelled
     local st = left > 0 and string.format("%.0f%%", it.sold / left * 100) or "-"
-    out[#out + 1] = string.format("  %s: %s, %d sold, %s", it.name, ns.Money(it.net - it.cost), it.sold, st)
+    out[#out + 1] = string.format("  %s: %s, %d sold, %s", it.name, it.realized and ns.Money(it.realized) or "-", it.sold, st)
   end
   if #list == 0 then out[#out + 1] = "  Nothing yet. Open your mailbox after auctions sell, expire or are won." end
   return out
@@ -407,7 +434,7 @@ local function showPicker()
     f.rows, f.sep = {}, f:CreateTexture(nil, "ARTWORK")
     f.note = ns.Text(f, "GoldOracleFont_Small"); f.note:SetJustifyH("LEFT")
     f.note:SetText("Every character you've logged in\nwith GoldOracle on")
-    f:EnableMouse(true)
+    ns.CaptureWindowClicks(f)
     f:SetScript("OnUpdate", function(self, el)
       self.t = (self.t or 0) + el
       if self:IsMouseOver() or (tiles.worth and tiles.worth:IsMouseOver()) then self.t = 0 elseif self.t > 1.2 then self:Hide() end
@@ -566,7 +593,7 @@ local function itemItems()
     local e = ns.nameByLower and ns.nameByLower[string.lower(it.name)]
     out[#out + 1] = { key = it.name, itemID = it.id or (e and e.id), title = it.name, cols = {
       name = it.name, sold = tostring(it.sold), earned = money(it.net), cost = it.cost > 0 and ns.Money(it.cost) or "-",
-      profit = money(it.net - it.cost, true), rate = left > 0 and { bar = it.sold / left, color = "good", color2 = "text" } or "-",
+      profit = it.realized and money(it.realized, true) or "-", rate = left > 0 and { bar = it.sold / left, color = "good", color2 = "text" } or "-",
       unsold = tostring(it.expired + it.cancelled) } }
   end
   return out
@@ -788,7 +815,7 @@ function ns.ToggleLedger()
     itemList = ns.RowList(win, 12, y, W - 24, { rows = rows, icon = true, cols = {
       { key = "name", label = "Item", w = 200 }, { key = "sold", label = "Sold", w = 56, justify = "RIGHT" },
       { key = "earned", label = "Earned", w = 106, justify = "RIGHT" }, { key = "cost", label = "Cost", w = 96, justify = "RIGHT" },
-      { key = "profit", label = "Profit", w = 106, justify = "RIGHT" }, { key = "rate", label = "Sold rate", w = 86, padL = 14 },
+      { key = "profit", label = "Flip profit", w = 106, justify = "RIGHT" }, { key = "rate", label = "Sold rate", w = 86, padL = 14 },
       { key = "unsold", label = "Unsold", w = 56, justify = "RIGHT" } } })
     views.items = itemList.frame
     -- inventory: a line with the total, then the items

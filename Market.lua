@@ -126,19 +126,19 @@ end
 function ns.SupplySignal(id)
   local mi = ns.MarketInfo(id)
   if not mi or not mi.daysSupply or mi.partial then return nil end
+  local f = ns.market.items[id].f
+  if f.stockRatio and f.salesRatio and mi.ageHours <= 6 then
+    if f.stockRatio < 0.8 and f.salesRatio > 1.2 then
+      return 0.035, "stock is falling and sales are speeding up"
+    elseif f.stockRatio > 1.2 and f.salesRatio < 0.8 then
+      return -0.035, "stock is building up and sales are slowing"
+    end
+  end
   if mi.daysSupply > 10 then return -0.04, string.format("%.0f days of stock listed at current sales", mi.daysSupply) end
   if mi.daysSupply > 5 then return -0.02, string.format("%.0f days of stock listed", mi.daysSupply) end
   if mi.daysSupply < 0.5 then return 0.04, "stock sells out within half a day" end
   if mi.daysSupply < 1 then return 0.02, "less than a day of stock listed" end
   return nil
-end
-
--- How much of a farm's output the market can take. 1 = sells easily.
--- Assumes about 3 hours of farming a day and that you can win a quarter of the sales.
-function ns.Liquidity(id, perHour)
-  local mi = ns.MarketInfo(id)
-  if not mi or not mi.perDay or perHour <= 0 then return nil end
-  return math.min(1, (mi.perDay * 0.25) / (perHour * 3))
 end
 
 function ns.SellLine(id)

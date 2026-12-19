@@ -582,7 +582,19 @@ def record_leads(api, cfg, db, now, keep_ids):
 def model_block(db, house, iid, now, leads):
     rows = db.execute("SELECT ts, mkt FROM snap WHERE house=? AND item=? AND ts>=? ORDER BY ts",
                       (house, iid, now - KEEP_DAYS * 86400)).fetchall()
-    m = fmodel.model_item(rows) if rows else None
+    # Do not extrapolate a stale scan. Use completed imported days while
+    # local history is short, with one observed market price per UTC day.
+    m = None
+    if rows and now - rows[-1][0] <= 12 * 3600:
+        owner = db.execute("SELECT v FROM meta WHERE k='umbral_house'").fetchone()
+        if owner and str(owner[0]) == str(house) and now - rows[0][0] < 28 * 86400:
+            daily = dict(db.execute("SELECT day,mkt FROM ext_daily WHERE item=? AND day>=? AND day<? AND mkt>0",
+                                    (iid, now - 42 * 86400, rows[0][0] // 86400 * 86400)))
+            if daily and max(daily) >= rows[0][0] - 3 * 86400:
+                daily.update((t // 86400 * 86400, price) for t, price in rows if price and price > 0)
+                m = fmodel.model_item(sorted(daily.items()), daily=True)
+        if not m:
+            m = fmodel.model_item(rows)
     best = None
     for key, label in leads:
         lrows = db.execute("SELECT ts, mkt FROM snap WHERE house=? AND item=? AND ts>=?",
@@ -598,6 +610,11 @@ def lua_model(m):
     for k in ("h1", "h3", "h7", "s1", "s3", "s7", "skill", "hit", "bt", "amp"):
         if k in m:
             parts.append(f"{k}={m[k]}")
+    for days in ("1", "3", "7"):
+        for prefix in ("method", "skill", "hit", "bt"):
+            key = prefix + days
+            if key in m:
+                parts.append(key + "=" + json.dumps(m[key]))
     for k in ("peak", "trough"):
         if k in m:
             parts.append(f"{k}={{{','.join(str(int(t)) for t in m[k])}}}")
@@ -610,7 +627,7 @@ def interest_ids(cfg):
     """Items the addon knows about plus your in-game watchlist."""
     ids = set()
     addon = cfg["addon_dir"]
-    for fn in ("Items.lua", "FarmsData.lua", "Farms.lua"):
+    for fn in ("Items.lua",):
         p = os.path.join(addon, fn)
         if os.path.exists(p):
             with open(p, encoding="utf-8") as f:
@@ -708,6 +725,18 @@ def item_block(db, house, iid, now):
         if row and current[2] > row[4]:
             b.pop("n", None)
             b.pop("mkt", None)
+    # Compare measured sales rates across two well-covered days.
+    if current and current[1] and "s24" in b and now - current[2] <= 3 * 3600:
+        recent = sales_cover(db, house, now)
+        prior = sales_cover(db, house, now, 172800) - recent
+        if min(recent, prior) >= 18 * 3600:
+            previous = db.execute("SELECT SUM(qty) FROM sold WHERE house=? AND item=? AND ts>=? AND ts<?",
+                                  (house, iid, now - 172800, now - 86400)).fetchone()[0]
+            stock = db.execute("SELECT qty FROM wide WHERE house=? AND item=? AND ts BETWEEN ? AND ? "
+                               "ORDER BY ABS(ts-?) LIMIT 1", (house, iid, now-93600, now-79200, now-86400)).fetchone()
+            if previous and previous >= 10 and stock and stock[0] > 0:
+                b["stockRatio"] = round(current[1] / stock[0], 3)
+                b["salesRatio"] = round(s24 * prior / (previous * recent), 3)
     b["hist"] = [[int(t), int(p), int(q or 0)] for t, p, q in hist]      # time, cheapest, listed
     # older days from the one-time import (Umbral Market), before our own history starts
     first_own = int(hist[0][0]) if hist else now - 14 * 86400
@@ -787,7 +816,7 @@ def day_profile(db, house, iid, now, days=21):
 
 
 def lua_block(b):
-    parts = [f"{k}={b[k]}" for k in ("min", "mkt", "qty", "n", "ts", "s24", "s7", "days", "sp") if k in b]
+    parts = [f"{k}={b[k]}" for k in ("min", "mkt", "qty", "n", "ts", "s24", "s7", "days", "sp", "stockRatio", "salesRatio") if k in b]
     hist = ",".join("{" + ",".join(str(int(x)) for x in pt[:3]) + "}" for pt in b.get("hist", []))
     best = ",".join(str(t) for t in b.get("best", []))
     extra = ("," + b["_extra"]) if b.get("_extra") else ""
@@ -866,10 +895,7 @@ def export(db, cfg, fac, neu, names, now, leads=()):
         lines.append(f"  model = {{ skill = {sk:.3f}, hit = {hit:.3f}, tests = {n}, items = {len(skills)} }},")
     lines.append("}")
     path = os.path.join(cfg["addon_dir"], "MarketData.lua")
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(lines) + "\n")
-    os.replace(tmp, path)
+    common.publish_data(path, lines)
     return count
 
 

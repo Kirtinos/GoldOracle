@@ -60,7 +60,7 @@ function ns.OnPriceQuote(unitPrice, totalPrice)
   local b = ns.buy
   if not b or b.stage ~= "quoting" then return end
   b.quoteUnit, b.quoteTotal = unitPrice, totalPrice
-  if totalPrice and totalPrice <= (b.total or 0) + 1 and totalPrice <= ns.SpendCap() then
+  if totalPrice and totalPrice > 0 and totalPrice <= (b.total or 0) and totalPrice <= ns.SpendCap() then
     b.stage = "confirm"
   else
     pcall(C_AuctionHouse.CancelCommoditiesPurchase)
@@ -101,6 +101,13 @@ end
 function ns.BuyStep()
   local b = ns.buy
   if not b then return false end
+  if (b.stage == "ready" or b.stage == "confirm") and (b.quoteTotal or b.total) > ns.SpendCap() then
+    if b.stage == "confirm" then C_AuctionHouse.CancelCommoditiesPurchase() end
+    b.stage = "none"
+    ns.Print("Spend limit changed. Check the listing again.")
+    ns.RefreshOperationsUI()
+    return false
+  end
   if b.stage == "ready" and b.commodity then
     C_AuctionHouse.StartCommoditiesPurchase(b.id, b.qty)
     b.stage = "quoting"
@@ -270,8 +277,9 @@ local function historyCard(id)
   local fs = ns.FlipStats and ns.FlipStats()[name]
   if not fs or fs.n == 0 then return nil end
   local net = fs.net - fs.cost
+  local avg = fs.units and string.format("\nAvg held %.1fh", fs.seconds / fs.units / 3600) or ""
   return string.format("%d flip%s · %s%s%s|r total", fs.n, fs.n == 1 and "" or "s", net >= 0 and ns.C.good or ns.C.bad,
-    net >= 0 and "+" or "-", ns.Money(math.abs(net)))
+    net >= 0 and "+" or "-", ns.Money(math.abs(net))) .. avg
 end
 
 local function showDetail()
@@ -288,7 +296,8 @@ local function showDetail()
       rows[#rows + 1] = { string.format("~%.1f days", d.days), "muted", "usual time to sell" ..
         ((mi and mi.perDay) and string.format(" %s· about %s sold a day|r", c.muted, ns.Short(mi.perDay)) or "") }
     end
-    if d.typo then rows[#rows + 1] = { "TYPO", "bad", "Priced at a tenth or less of normal: probably a typo. Be quick." } end
+    if d.warning then table.insert(rows, 1, { "Review", "warn", d.warning }) end
+    if d.typo and not d.warning then rows[#rows + 1] = { "TYPO", "bad", "Priced at a tenth or less of normal: probably a typo. Be quick." } end
     if d.crash then rows[#rows + 1] = { "careful", "warn", "Several listings are this cheap: the price may be dropping, not a one-off mistake." } end
     for _, n in ipairs(d.notes or {}) do rows[#rows + 1] = { "note", "muted", n } end
     if d.ladder then
@@ -298,7 +307,7 @@ local function showDetail()
     end
     detail:Show({
       itemID = d.id, name = d.name or nameOf(d.id),
-      badge = d.typo and "TYPO" or "GOOD DEAL", badgeRole = d.typo and "bad" or "good",
+      badge = d.warning and "REVIEW" or d.typo and "TYPO" or "GOOD DEAL", badgeRole = d.warning and "warn" or d.typo and "bad" or "good",
       line = string.format("Buy %d for %s %s(up to %s each)|r%s%s", d.qty, ns.Money(d.cost or d.qty * d.maxUnit), c.muted, ns.Money(d.maxUnit),
         ref and (c.muted .. " · normally|r " .. ns.Money(ref)) or "",
         under and string.format(" %s·|r %s%.0f%% under|r", c.muted, c.good, under * 100) or ""),

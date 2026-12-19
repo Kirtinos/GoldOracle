@@ -65,8 +65,10 @@ for i = 1, 48 do ns.db.grades[i] = { t = now - (48 - i) * DAY / 2, pct = -0.1, a
 
 if os.getenv("NOMEDIA") then ns.MEDIA = nil end
 local theme = os.getenv("THEME")
+if os.getenv("GO_FONT_SIZE") then ns.db.opts.fontSize = tonumber(os.getenv("GO_FONT_SIZE")); ns.ApplyFonts() end
 if theme then ns.SetTheme(theme) end
 local suffix = theme and ("-" .. theme) or ""
+if os.getenv("GO_FONT_SIZE") then suffix = suffix .. "-" .. os.getenv("GO_FONT_SIZE") end
 
 -- Forecast
 ns.ToggleMain()
@@ -136,6 +138,24 @@ ns.deals = {
   { id = 14047, name = "Runecloth", kind = "resale", qty = 20, maxUnit = 800, relist = 1050, profit = 3800, roi = 0.24, days = 0.6, score = 4, cost = 16000, crash = true },
   { id = 7078, name = "Essence of Fire", kind = "blackwater", qty = 3, maxUnit = 14000, relist = 18000, profit = 9000, roi = 0.21, days = 1.5, score = 3, cost = 42000, typo = false },
 }
+for _, d in ipairs(ns.deals) do d.t = now - 120 end
+do
+  local oldName, oldMoney = UnitName, GetMoney
+  UnitName = function() return "Kirtinos" end
+  GetMoney = function() return 12406000 end
+  ns.db.chars.Kirtinos = {bags = {[13468]=1},bank={},gold=12406000}
+  ns.LedgerAcquire("Dreamfoil","bought",40,240000)
+  ns.LedgerAcquire("Black Lotus","bought",1,390000)
+  ns.LedgerAcquire("Arcane Crystal","bought",1,82500)
+  ns.TradeStock()["Arcane Crystal"].lots[1].t = now-9*DAY
+  ns.market.generated = now - 1620
+  ns.ShowPane("today"); SETTLE()
+  DUMP(OUT .. "/today" .. suffix .. ".json", { GoldOracleToday })
+  ns.TodayView("invest"); SETTLE()
+  DUMP(OUT .. "/invest" .. suffix .. ".json", { GoldOracleToday })
+  GoldOracleToday:Hide()
+  UnitName, GetMoney = oldName, oldMoney
+end
 ns.lastPass = { t = now - 120, label = "Snipe pass", items = 148, secs = 41 }
 ns.ToggleOperations()
 ns.OperationsSelect(1, 2)

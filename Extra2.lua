@@ -233,12 +233,15 @@ end
 function ns.FlipStatus(id)
   local f = ns.FlipList()[id]
   if not f then return nil end
-  local bought, spent, sold, earned = 0, 0, 0, 0
+  local bought, spent, sold, earned, realized = 0, 0, 0, 0, 0
   local name = f.name and string.lower(f.name)
   for _, e in ipairs(ns.db.ledger.events) do
-    if (e.t or 0) >= f.added and ((e.id and e.id == id) or (name and e.name and string.lower(e.name) == name)) then
+    if (e.char or ""):gsub(" %(.*%)$", "") == ns.CharKey() and (e.t or 0) >= f.added and ((e.id and e.id == id) or (name and e.name and string.lower(e.name) == name)) then
       if e.type == "bought" then bought = bought + (e.qty or 0); spent = spent + (e.cost or 0)
-      elseif e.type == "sold" then sold = sold + (e.qty or 0); earned = earned + (e.net or 0) end
+      elseif e.type == "sold" and e.strat == "flipped" then
+        sold = sold + (e.qty or 0); earned = earned + (e.net or 0)
+        realized = realized + (e.net or 0) - (e.cost or 0)
+      end
     end
   end
   local have = ns.CountOwned and ns.CountOwned(id) or 0
@@ -246,7 +249,7 @@ function ns.FlipStatus(id)
   local stage
   if have > 0 then stage = "sell" elseif bought >= (f.qty or 1) and sold > 0 then stage = "done" else stage = "buy" end
   return { flip = f, plan = p, bought = bought, spent = spent, sold = sold, earned = earned, have = have, stage = stage,
-    profit = earned - (sold > 0 and bought > 0 and spent * min(1, sold / bought) or 0) }
+    profit = realized }
 end
 
 -- Reminders: a chat line when a buy or sell window opens for one of your flips.

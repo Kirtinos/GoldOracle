@@ -1052,6 +1052,12 @@ local function buildWindow()
     local t = ns.Tile(win, 12, -56, 168, d[2], d[3], 74)
     win.tiles[d[1]] = t
   end
+  win.tiles.conf:HookScript("OnEnter", function(self)
+    if not win.p or not win.p.confidenceInfo or not win.confBar:IsShown() then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    ns.ConfidenceTip(win.p, GameTooltip)
+    GameTooltip:Show()
+  end)
   win.confBar = CreateFrame("Frame", nil, win.tiles.conf); win.confBar:SetSize(80, 6)
   win.confBar:SetPoint("TOPRIGHT", -14, -36)
   win.confBar.track = ns.Box(win.confBar, { radius = 3, fill = "track" })
@@ -1428,18 +1434,20 @@ function ns.ShowChart(p, keepView)
   T.fc.value:SetText(p.target and (fcol .. ns.Money(p.target) .. "|r") or C.muted .. "—|r")
   T.fc.sub:SetText(p.low and ("likely " .. ns.ShortMoney(p.low) .. " – " .. ns.ShortMoney(p.high)) or "")
   local conf = math.floor((p.confidence or 0) * 100 + 0.5)
-  T.conf.value:SetText(conf .. "%")
+  T.conf.value:SetText(p.cur and (conf .. "%") or "-")
   win.confBar.fillF:SetWidth(max(1, 80 * conf / 100))
-  local srcs = 0
-  for _ in pairs((function() local k = {}; for _, r in ipairs(p.reasons or {}) do k[r.text] = true end; return k end)()) do srcs = srcs + 1 end
+  local info = p.confidenceInfo
   T.conf:SetLabel("Confidence")
-  T.conf.sub:SetText(srcs > 1 and (srcs .. " signals agree") or (srcs == 1 and "1 signal" or "price trend only"))
+  T.conf.sub:SetText(not p.cur and "Waiting for a price" or
+    (info and info.n >= 20 and (info.n .. " similar forecasts") or "Early estimate"))
   end
 
   -- chart
   win.p = p
-  win:Show(); ns.FocusWindow(win)          -- a new item also brings the chart to the front
-  if win.Raise then win:Raise() end
+  -- An explicit open raises the chart. Price, theme and horizon updates
+  -- must leave it behind whichever window the player is using.
+  if not win:IsShown() then win:Show()
+  elseif not keepView then ns.FocusWindow(win) end
   if not keepView then win.chart.picked = false end
   win.chart:SetForecast(p, keepView)
   if not keepView then win.range:Select(nil) end

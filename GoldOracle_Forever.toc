@@ -2,7 +2,7 @@
 ## Title: GoldOracle
 ## Notes: Hotfix-aware price forecasts and gold tools for WoW: Forever
 ## Author: You
-## Version: 0.20.19
+## Version: 0.30.3
 ## SavedVariables: GoldOracleDB
 ## IconTexture: Interface\Icons\INV_Misc_Coin_02
 ## AddonCompartmentFunc: GoldOracle_OnAddonCompartmentClick
@@ -21,20 +21,15 @@ Predict.lua
 Market.lua
 Events.lua
 Grading.lua
-FarmsData.lua
-Farms.lua
 Prices.lua
 Shocks.lua
 Chart.lua
 UI.lua
-Session.lua
-FarmUI.lua
 Money.lua
 Ledger.lua
 Operations.lua
 OperationsUI.lua
-Planner.lua
-PlannerUI.lua
+Inventory.lua
 Crafting.lua
 Alerts.lua
 Disenchant.lua
@@ -46,4 +41,5 @@ Extra3.lua
 Extra4.lua
 Extra5.lua
 Extra6.lua
+Today.lua
 Core.lua

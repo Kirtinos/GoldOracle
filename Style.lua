@@ -10,8 +10,8 @@ local ADDON, ns = ...
 local unpack = unpack or table.unpack
 local floor, max, min, abs = math.floor, math.max, math.min, math.abs
 
-ns.WIN_W, ns.WIN_H = 900, 640
-local HEADER = 48
+ns.WIN_W, ns.WIN_H = 900, 730
+local HEADER = 138
 ns.HEADER = HEADER
 ns.FOOT_H = 24
 
@@ -20,6 +20,11 @@ ns.FOOT_H = 24
 -- tint: the light used for borders and soft highlights. head: header/footer darkening.
 local function rgb(r, g, b) return { r / 255, g / 255, b / 255 } end
 ns.Themes = {
+  midnight = { name = "Astral",
+    win = { rgb(36,25,70), rgb(20,19,46), rgb(12,13,31) },
+    shade = { rgb(41,36,77), rgb(25,23,54), rgb(17,17,39) }, lh = rgb(70,50,118), head = rgb(8,7,30),
+    tint = rgb(174,151,248), text = rgb(242,247,255), muted = rgb(208,202,234), tab = rgb(218,231,247),
+    accent = rgb(255,210,115), accent2 = rgb(191,159,255) },
   gold = { name = "Gold",
     win = { rgb(138, 100, 40), rgb(131, 80, 31), rgb(118, 60, 20) },
     shade = { rgb(38, 18, 4), rgb(30, 13, 2), rgb(28, 12, 2) }, lh = rgb(70, 36, 10), head = rgb(40, 20, 5),
@@ -46,7 +51,7 @@ ns.Themes = {
     tint = rgb(214, 178, 110), text = rgb(238, 230, 214), muted = rgb(170, 158, 140), tab = rgb(206, 196, 178),
     accent = rgb(248, 211, 107), accent2 = rgb(112, 164, 235) },
 }
-ns.ThemeOrder = { "gold", "horde", "arcane", "frost", "noir" }
+ns.ThemeOrder = { "midnight", "gold", "horde", "arcane", "frost", "noir" }
 
 local function a(c, alpha) return { c[1], c[2], c[3], alpha or 1 } end
 local function mul(c, k, alpha) return { c[1] * k, c[2] * k, c[3] * k, alpha or 1 } end
@@ -62,13 +67,13 @@ local function buildSkin(themeKey)
     card1 = a(Sh[1], 0.80), card2 = a(Sh[2], 0.84), cardBorder = a(T, 0.26),
     solid = a(Sh[3], 0.97),
     list = a(Sh[3], 0.86), lh = a(t.lh, 0.60), line = a(T, 0.15),
-    stripe = a(T, 0.04), rowHover = a(A, 0.10), rowSel = a(A, 0.18), rowSel2 = a(A, 0.02),
+    stripe = a(T, 0.075), rowHover = a(A, 0.10), rowSel = a(A, 0.30), rowSel2 = a(A, 0.02),
     btn1 = a(T, 0.16), btn2 = a(T, 0.06), btnHover1 = a(T, 0.24), btnHover2 = a(T, 0.10), btnBorder = a(T, 0.28),
     chip = a(Sh[3], 0.50), chipBorder = a(T, 0.25), input = a(Sh[3], 0.62), track = a(T, 0.10),
     sel = a(A, 0.17), selBorder = a(A, 0.45), primary2 = mul(A, 0.80),
     accent = a(A), accent2 = a(t.accent2), tint = a(T),
     text = a(t.text), muted = a(t.muted), tab = a(t.tab), dark = { 0.16, 0.09, 0.02, 1 },
-    good = { 0.55, 0.94, 0.61, 1 }, bad = { 1.00, 0.56, 0.53, 1 }, warn = { 1.00, 0.70, 0.35, 1 },
+    good = { 0.46, 0.93, 0.80, 1 }, bad = { 1.00, 0.56, 0.53, 1 }, warn = { 1.00, 0.70, 0.35, 1 },
     link = { 0.62, 0.83, 1.00, 1 },
   }
   -- older names, still used here and there
@@ -127,8 +132,8 @@ function ns.ApplyFonts()
   F.body:SetFont(body, size, "")
   F.label:SetFont(deco, size - 1, "")
   F.muted:SetFont(body, size - 1, "")
-  F.small:SetFont(body, size - 3, "")
-  F.colh:SetFont(body, size - 2, "")
+  F.small:SetFont(body, math.max(12, size - 2), "")
+  F.colh:SetFont(body, math.max(12, size - 1), "")
   F.big:SetFont(deco, size + 6, "")
   F.button:SetFont(deco, size - 1, "")
   F.btnDis:SetFont(deco, size - 1, "")
@@ -151,7 +156,7 @@ function ns.OnTheme(fn) themeHooks[#themeHooks + 1] = fn end
 
 -- Called once saved settings are loaded.
 function ns.ApplyStyle()
-  ns.Skin = buildSkin(ns.db.opts.theme or "gold")
+  ns.Skin = buildSkin(ns.db.opts.theme or "midnight")
   buildCodes()
   ns.ApplyFonts()
 end
@@ -159,7 +164,7 @@ end
 -- Every open window and list re-renders its text (colour codes come from the theme).
 function ns.RefreshAllUI()
   for _, fn in ipairs({ ns.RefreshUI, ns.RefreshOperationsUI, ns.RefreshLedgerUI, ns.RefreshToolsUI,
-                        ns.RefreshModulesUI, ns.RefreshEventsUI, ns.RefreshSniperSettings, ns.UpdateChart }) do
+                        ns.RefreshToday, ns.RefreshMarketUI, ns.RefreshFlipUI, ns.RefreshModulesUI, ns.RefreshEventsUI, ns.RefreshSniperSettings, ns.UpdateChart }) do
     if fn then pcall(fn) end
   end
 end
@@ -480,6 +485,7 @@ function ns.Button(parent, text, w, h, kind, tipTitle, tipText)
     end
     if n and n ~= "" and n ~= 0 then
       self.badge.text:SetText(tostring(n))
+      self.badge:SetHeight(max(16, ns.db.opts.fontSize or 14))
       self.badge:SetWidth(max(18, self.badge.text:GetStringWidth() + 10))
       self.badge:Show()
     else
@@ -494,9 +500,9 @@ function ns.Button(parent, text, w, h, kind, tipTitle, tipText)
     fs:ClearAllPoints()
     if self.badge and self.badge:IsShown() then
       local tw, bw = fs:GetStringWidth() or 0, self.badge:GetWidth()
-      local total = tw + 6 + bw
+      local total = tw + 10 + bw
       fs:SetPoint("LEFT", self, "CENTER", -total / 2, 0)
-      self.badge:ClearAllPoints(); self.badge:SetPoint("LEFT", fs, "RIGHT", 6, 0)
+      self.badge:ClearAllPoints(); self.badge:SetPoint("LEFT", fs, "RIGHT", 10, 0)
     else
       fs:SetPoint("CENTER", 0, 0)
     end
@@ -505,7 +511,7 @@ function ns.Button(parent, text, w, h, kind, tipTitle, tipText)
   function b:FitWidth(pad)
     local fs = self:GetFontString()
     local w2 = (fs and fs:GetStringWidth() or 40) + (pad or 26)
-    if self.badge and self.badge:IsShown() then w2 = w2 + self.badge:GetWidth() + 6 end
+    if self.badge and self.badge:IsShown() then w2 = w2 + self.badge:GetWidth() + 10 end
     self:SetWidth(w2); self:Layout()
     return w2
   end
@@ -667,6 +673,12 @@ function ns.Section(parent, text, x, y)
   return fs
 end
 
+-- A window owns its empty space as well as its controls.
+function ns.CaptureWindowClicks(f)
+  f:EnableMouse(true)
+  if f.SetPropagateMouseClicks then f:SetPropagateMouseClicks(false) end
+end
+
 -- Right-click menu ------------------------------------------------------------------------
 -- entries: { { text = "...", func = fn, disabled = bool, icon = "x" }, { sep = true }, ... }
 local menu
@@ -678,7 +690,7 @@ function ns.Menu(entries, title)
     menu.btns, menu.seps = {}, {}
     menu.title = ns.Text(menu, "GoldOracleFont_Label")
     menu.title:SetPoint("TOPLEFT", 14, -10)
-    menu:EnableMouse(true)
+    ns.CaptureWindowClicks(menu)
     menu:SetScript("OnUpdate", function(self, el)
       self.t = (self.t or 0) + el
       if self:IsMouseOver() then self.t = 0 elseif self.t > 1.2 then self:Hide() end
@@ -1054,6 +1066,15 @@ function ns.Tile(parent, x, y, w, label, colorKey, h)
   h = h or floor(ns.RowH() * 2.8)
   t:SetSize(w, h); t:SetPoint("TOPLEFT", x, y)
   t.box = ns.Box(t, { radius = 14, fill = { "card1", "card2" }, border = "cardBorder" })
+  local tint = colorKey or "accent"
+  local function paintTile()
+    local c = color(tint)
+    local rich = ns.Skin.key == "midnight"
+    t.box.opts.fill = rich and { lerp(ns.Skin.card1, c, .20), ns.Skin.card2 } or { "card1", "card2" }
+    t.box.opts.border = rich and a(c, .48) or "cardBorder"
+    t.box:Paint()
+  end
+  ns.OnTheme(paintTile); paintTile()
   t.spark = false
   t.dot = ns.Dot(t, 8, colorKey or "accent")
   t.dot:SetPoint("TOPLEFT", 13, -12)
@@ -1067,7 +1088,7 @@ function ns.Tile(parent, x, y, w, label, colorKey, h)
   t.sub:SetPoint("BOTTOMLEFT", 13, 8); t.sub:SetPoint("BOTTOMRIGHT", -10, 8)
   t.sub:SetJustifyH("LEFT"); t.sub:SetWordWrap(false)
   function t:SetLabel(s) self.label:SetText(string.upper(s or "")) end
-  function t:SetDot(role) self.dot.dot:SetRole(role) end
+  function t:SetDot(role) tint = role; self.dot.dot:SetRole(role); paintTile() end
   -- tiny trend line in the top right corner
   function t:SetSpark(vals, role)
     if not self.spark then self.spark = {} end
@@ -1097,7 +1118,7 @@ function ns.Tile(parent, x, y, w, label, colorKey, h)
     self.value:SetPoint("TOPRIGHT", -12 - W2 - 6, -25)
   end
   t:SetScript("OnEnter", function(self) self.box:SetBorder("selBorder"); showTip(self) end)
-  t:SetScript("OnLeave", function(self) self.box:SetBorder("cardBorder"); GameTooltip:Hide() end)
+  t:SetScript("OnLeave", function(self) paintTile(); GameTooltip:Hide() end)
   t.h = h
   return t
 end
@@ -1111,7 +1132,7 @@ function ns.HideTextPopup() if popup then popup:Hide() end end
 function ns.TextPopup(anchor, title, text, where)
   if not popup then
     popup = CreateFrame("Frame", "GoldOracleTextPopup", UIParent)
-    popup:SetFrameStrata("TOOLTIP"); popup:SetClampedToScreen(true); popup:EnableMouse(true)
+    popup:SetFrameStrata("TOOLTIP"); popup:SetClampedToScreen(true); ns.CaptureWindowClicks(popup)
     popup.box = ns.Box(popup, { radius = 12, fill = { "card1", "card2" }, border = "accent", shadow = true })
     popup.title = ns.Text(popup, "GoldOracleFont_Label"); popup.title:SetPoint("TOPLEFT", 14, -12); popup.title:SetPoint("TOPRIGHT", -14, -12)
     popup.title:SetJustifyH("LEFT")
@@ -1316,6 +1337,7 @@ end
 -- Panes: the tabbed windows ---------------------------------------------------------
 ns.panes, ns.paneOrder = {}, {}
 local PANES = {
+  { "today", "Today", function() ns.ToggleToday() end },
   { "market",     "Market",     function() ns.ToggleMarket() end },
   { "forecast",   "Forecast",   function() ns.ToggleMain() end },
   { "operations", "Operations", function() ns.ToggleOperations() end },
@@ -1323,6 +1345,22 @@ local PANES = {
   { "flip",       "Flip",       function() ns.ToggleFlip() end },
   { "tools",      "Tools",      function() ns.ToggleTools() end, function() return ns.AnyToolModule() end },
 }
+
+BINDING_NAME_GOLDORACLE_TODAY = "Open trading overview"
+BINDING_NAME_GOLDORACLE_NEXT = "Next GoldOracle tab"
+BINDING_NAME_GOLDORACLE_PREV = "Previous GoldOracle tab"
+function GoldOracle_KeyToday() ns.ShowPane("today") end
+function GoldOracle_KeyPane(step)
+  local visible, index = {}, 0
+  for _, def in ipairs(PANES) do
+    if not def[4] or def[4]() then
+      visible[#visible+1] = def[1]
+      local pane = ns.panes[def[1]]
+      if pane and pane:IsShown() then index = #visible end
+    end
+  end
+  ns.ShowPane(index == 0 and "today" or visible[(index-1+step) % #visible + 1])
+end
 
 local function savePos(f)
   local point, _, rel, x, y = f:GetPoint()
@@ -1332,11 +1370,20 @@ local function savePos(f)
   end
 end
 
+local function paneScale()
+  local s = (ns.db and ns.db.opts.scale) or 1
+  if UIParent and UIParent.GetHeight and UIParent.GetWidth then
+    local w, h = UIParent:GetWidth(), UIParent:GetHeight()
+    if w and h and w > 400 and h > 300 then s = min(s, (w-12)/ns.WIN_W, (h-12)/ns.WIN_H) end
+  end
+  return s
+end
+
 local function place(f)
   f:ClearAllPoints()
   local pos = ns.db and ns.db.opts.winPos
   if pos then f:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4]) else f:SetPoint("CENTER") end
-  f:SetScale((ns.db and ns.db.opts.scale) or 1)
+  f:SetScale(paneScale())
 end
 
 function ns.ShowPane(key)
@@ -1376,73 +1423,17 @@ function ns.WindowBase(f, headerH)
   return hdr
 end
 
--- Windows in front: a GoldOracle window you click (or open) comes to the front of everything,
--- also of the game's own windows; click a game window (bags, auction house...) and it comes
--- in front of GoldOracle again. Clicked windows sit in the HIGH layer, the others drop back to
--- MEDIUM, where the game's windows are and raise themselves when clicked.
-local focusables = {}
-local STRATA_RANK = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8 }
+-- Let WoW raise the top-level owner of the actual click, including child controls.
+-- Switching strata during GLOBAL_MOUSE_DOWN can expose another button mid-click.
 function ns.FocusWindow(f)
-  for w in pairs(focusables) do
-    if w ~= f and w:GetFrameStrata() == "HIGH" then w:SetFrameStrata("MEDIUM") end
-  end
-  if f then f:SetFrameStrata("HIGH"); f:Raise() end
+  if f then f:Raise() end
 end
-local function unfocusAll()
-  for w in pairs(focusables) do if w:GetFrameStrata() == "HIGH" then w:SetFrameStrata("MEDIUM") end end
-end
+
 function ns.Focusable(f)
-  focusables[f] = true
   f:SetFrameStrata("MEDIUM")
   if f.SetToplevel then f:SetToplevel(true) end
   f:HookScript("OnShow", function(self) ns.FocusWindow(self) end)
-  f:HookScript("OnMouseDown", function(self) ns.FocusWindow(self) end)
   return f
-end
--- Any click: on a GoldOracle window (also on its buttons and lists) brings that window to
--- the front; anywhere else lets the other windows come forward.
-local clickWatch = CreateFrame("Frame")
-if pcall(clickWatch.RegisterEvent, clickWatch, "GLOBAL_MOUSE_DOWN") then
-  -- The window that owns what the game says the mouse is on: the click really goes there.
-  -- (Guessing from strata and frame levels picked a window behind the one you clicked.)
-  local function owner(frame)
-    local n = 0
-    while frame and n < 40 do
-      if focusables[frame] then return frame end
-      frame = frame.GetParent and frame:GetParent()
-      n = n + 1
-    end
-  end
-  clickWatch:SetScript("OnEvent", function()
-    local hit
-    if GetMouseFoci then
-      local foci = GetMouseFoci()
-      hit = foci and foci[1]
-    elseif GetMouseFocus then
-      hit = GetMouseFocus()
-    end
-    local top = owner(hit)
-    if not top and hit then
-      -- one of GoldOracle's own pop-ups (menus, the copy-link box…): leave the windows as they are
-      local fr, n = hit, 0
-      while fr and n < 40 do
-        local nm = fr.GetName and fr:GetName()
-        if nm and nm:find("^GoldOracle") then return end
-        fr = fr.GetParent and fr:GetParent(); n = n + 1
-      end
-    end
-    if not top and not hit then
-      -- the game can't say: fall back to the frontmost window under the mouse
-      local rank
-      for w in pairs(focusables) do
-        if w:IsShown() and w:IsMouseOver() then
-          local r = (STRATA_RANK[w:GetFrameStrata()] or 0) * 10000 + (w:GetFrameLevel() or 0)
-          if not rank or r > rank then top, rank = w, r end
-        end
-      end
-    end
-    if top then ns.FocusWindow(top) else unfocusAll() end
-  end)
 end
 
 -- A movable dialog (Settings, Sniper settings, Event calendar, Paste notes...).
@@ -1458,7 +1449,7 @@ function ns.DialogFrame(name, w, h, title, strata)
     ns.Focusable(f)              -- windows: the one you click comes to the front
   end
   f:SetClampedToScreen(true)
-  f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
+  f:SetMovable(true); ns.CaptureWindowClicks(f); f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart", f.StartMoving); f:SetScript("OnDragStop", f.StopMovingOrSizing)
   if name then tinsert(UISpecialFrames, name) end
   local hdr = ns.WindowBase(f, 46)
@@ -1476,10 +1467,9 @@ function ns.DialogFrame(name, w, h, title, strata)
 end
 
 local function headerLine()
-  local realm = GetRealmName and GetRealmName() or ""
   local faction = UnitFactionGroup and UnitFactionGroup("player") or ""
-  local parts = { "v" .. (ns.VERSION or "?") }
-  if realm ~= "" then parts[#parts + 1] = realm end
+  local parts = { UnitName and UnitName("player") or "GoldOracle", "v" .. (ns.VERSION or "?") }
+
   if faction and faction ~= "" then parts[#parts + 1] = faction end
   return table.concat(parts, " · ")
 end
@@ -1490,19 +1480,27 @@ function ns.Window(name, key, subtitle)
   f:SetSize(ns.WIN_W, ns.WIN_H)
   ns.Focusable(f)
   f:SetClampedToScreen(true)
-  f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
+  f:SetMovable(true); ns.CaptureWindowClicks(f); f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart", f.StartMoving)
   f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); savePos(self) end)
   tinsert(UISpecialFrames, name)
 
   local hdr = ns.WindowBase(f, HEADER)
+  if ns.MEDIA then
+    local skyline = hdr:CreateTexture(nil, "BACKGROUND", nil, -1)
+    skyline:SetTexture(ns.MEDIA .. "Twilight")
+    skyline:SetPoint("TOP", hdr, "TOP", 0, 0)
+    skyline:SetSize(564, 114)
+    local repaint = function() skyline:SetShown(ns.Skin.key == "midnight") end
+    ns.OnTheme(repaint); repaint()
+  end
   -- round coin logo with a soft ring
   local logoF = CreateFrame("Frame", nil, hdr)
-  logoF:SetSize(32, 32); logoF:SetPoint("LEFT", 12, 0)
-  local ring = ns.Dot(logoF, 32, "accent", "BACKGROUND")
+  logoF:SetSize(44, 44); logoF:SetPoint("TOPLEFT", 18, -21)
+  local ring = ns.Dot(logoF, 44, "accent", "BACKGROUND")
   ring:SetPoint("CENTER")
   local icon = logoF:CreateTexture(nil, "ARTWORK")
-  icon:SetTexture("Interface\\Icons\\INV_Misc_Coin_02"); icon:SetSize(29, 29); icon:SetPoint("CENTER")
+  icon:SetTexture("Interface\\Icons\\INV_Misc_Coin_02"); icon:SetSize(39, 39); icon:SetPoint("CENTER")
   icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
   if ns.MEDIA and logoF.CreateMaskTexture then
     pcall(function()
@@ -1511,40 +1509,48 @@ function ns.Window(name, key, subtitle)
       m:SetAllPoints(icon); icon:AddMaskTexture(m)
     end)
   end
-  local title = ns.Text(hdr, "GoldOracleFont_Title")
-  title:SetPoint("TOPLEFT", logoF, "TOPRIGHT", 9, 2)
+  local title = ns.Text(hdr, "GoldOracleFont_Big")
+  title:SetPoint("TOPLEFT", logoF, "TOPRIGHT", 11, 0)
   local to = { Paint = function() title:SetText("Gold" .. ns.C.text .. "Oracle|r") end }
   ns.Painted(to); to.Paint()
   f.subtitle = ns.Text(hdr, "GoldOracleFont_Small")
-  f.subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 1, -1); f.subtitle:SetText(headerLine())
+  f.subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4); f.subtitle:SetText(headerLine())
   f.subtitle:SetJustifyH("LEFT")
   f.subtitleText = subtitle
 
   local close = ns.Button(hdr, "x", 30, 30, nil, "Close", "Escape also closes it.")
-  close:SetPoint("RIGHT", -10, 0)
+  close:SetPoint("TOPRIGHT", -12, -26)
   close:SetScript("OnClick", function() f:Hide() end)
   local mods = ns.Button(hdr, "Settings", 84, 30, nil, "Settings", "Look and feel, and optional modules.")
   mods:SetPoint("RIGHT", close, "LEFT", -8, 0)
   mods:SetScript("OnClick", function() ns.ToggleModules() end)
   f.modsBtn = mods
 
-  -- tab bar (right side of the header); optional tabs only show when their modules are on
+  local prev = mods
+  for _, opt in ipairs({ { "A+", 0.1 }, { "A-", -0.1 } }) do
+    local btn = ns.Button(hdr, opt[1], 42, 30, nil, "Window size", "Resize text and controls together. Reset with /go set scale 100.")
+    btn:SetPoint("RIGHT", prev, "LEFT", -6, 0)
+    btn:SetScript("OnClick", function() ns.SetScale((ns.db.opts.scale or 1) + opt[2]) end)
+    prev = btn
+  end
+
   f.tabs = {}
   for _, def in ipairs(PANES) do
-    local t = ns.Button(hdr, def[2], 88, 34, "tab")
-    t:FitWidth(32)
+    local t = ns.Button(hdr, def[2], 110, 36, def[1] == key and "primary" or "chip")
     t:SetScript("OnClick", function() ns.ShowPane(def[1]) end)
     f.tabs[def[1]] = t
   end
   f.layoutTabs = function()
-    local prev = mods
-    for i = #PANES, 1, -1 do
-      local def, t = PANES[i], f.tabs[PANES[i][1]]
+    local count = 0
+    for _, def in ipairs(PANES) do if not def[4] or def[4]() then count = count + 1 end end
+    local width = floor((ns.WIN_W - 26 - (count - 1) * 6) / count)
+    local x = 12
+    for _, def in ipairs(PANES) do
+      local t = f.tabs[def[1]]
       if not def[4] or def[4]() then
-        t:ClearAllPoints(); t:SetPoint("RIGHT", prev, "LEFT", -6, 0); t:Show(); prev = t
-      else
-        t:Hide()
-      end
+        t:ClearAllPoints(); t:SetPoint("BOTTOMLEFT", hdr, "BOTTOMLEFT", x, 8)
+        t:SetWidth(width); t:Show(); x = x + width + 6
+      else t:Hide() end
     end
   end
   f:HookScript("OnShow", function()
@@ -1555,7 +1561,7 @@ function ns.Window(name, key, subtitle)
     end
   end)
   f.layoutTabs()
-  if f.tabs[key] then f.tabs[key]:LockHighlight() end
+
 
   f.footer = ns.Footer(f)
 
@@ -1584,7 +1590,7 @@ end
 
 function ns.ApplyScale()
   local s = ns.db.opts.scale or 1
-  for _, p in pairs(ns.panes) do p:SetScale(s) end
+  for _, p in pairs(ns.panes) do p:SetScale(paneScale()) end
   if ns.progressFrame then ns.progressFrame:SetScale(s) end
   for _, n in ipairs({ "GoldOracleModules", "GoldOracleEvents", "GoldOracleSniper", "GoldOracleChart", "GoldOraclePaste", "GoldOracleNews" }) do
     local d = _G[n]; if d and d.SetScale then d:SetScale(s) end
@@ -1600,6 +1606,7 @@ local function buildProgress()
   f:SetSize(460, ns.RowH() + 16)
   f.box = ns.Box(f, { radius = 50, fill = { "win1", "win3" }, border = "winBorder" })
   f:SetFrameStrata("FULLSCREEN_DIALOG")
+  ns.CaptureWindowClicks(f)
   f:SetClampedToScreen(true)
   local holder = CreateFrame("Frame", nil, f)
   holder:SetPoint("TOPLEFT", 7, -7); holder:SetPoint("BOTTOMRIGHT", -40, 7)

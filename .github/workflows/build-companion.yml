@@ -9,13 +9,20 @@ on:
     branches: [main]
     paths:
       - "tools/**"
+      - "*.lua"
+      - "*.toc"
+      - "Bindings.xml"
+      - "media/**"
       - ".github/workflows/build-companion.yml"
 
 permissions:
   contents: write          # to publish the exe on the release
 
 jobs:
+  tests:
+    uses: ./.github/workflows/test.yml
   build:
+    needs: tests
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,16 +41,24 @@ jobs:
         run: |
           echo "BUILD = \"${GITHUB_SHA}\"" > build_info.py
           echo "${GITHUB_SHA}" > companion-build.txt
+      - name: Bundle the addon without personal files
+        working-directory: tools
+        run: python -c "import updater; updater.build_bundle('..', 'starter.zip')"
       - name: Build the exe
         working-directory: tools
         run: >
           python -m PyInstaller --onefile --windowed --noconfirm --name GoldOracleCompanion
           --icon companion.ico
-          --add-data "config.example.ini;." --add-data "companion.ico;."
+          --add-data "starter.zip;." --add-data "config.example.ini;." --add-data "companion.ico;."
           --hidden-import fetch_auctions --hidden-import fetch_news --hidden-import history_import
           --hidden-import cloud_sync --hidden-import model --hidden-import common
           --hidden-import updater --hidden-import build_info
           companion_app.py
+      - name: Check first-run window and addon payload
+        working-directory: tools
+        run: |
+          $p = Start-Process -FilePath dist\GoldOracleCompanion.exe -ArgumentList "--test-setup" -PassThru -Wait -WindowStyle Hidden
+          if ($p.ExitCode -ne 0) { throw "Setup smoke test failed" }
       - name: Preview screenshot (printed into the log)
         shell: pwsh
         working-directory: tools
@@ -78,4 +93,4 @@ jobs:
           }
           gh release upload companion tools/dist/GoldOracleCompanion.exe --clobber
           gh release upload companion tools/companion-build.txt --clobber      # after the exe: never ahead of it
-          gh release edit companion --latest      # friends land on the downloads, not the data files
+          gh release edit companion --latest --notes "Windows: download only GoldOracleCompanion.exe. Run it outside AddOns, click Install GoldOracle, then restart WoW. Shared EU Horde prices need no keys. GoldOracle.zip is optional for manual installs."

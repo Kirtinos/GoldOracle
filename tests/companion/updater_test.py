@@ -16,6 +16,7 @@ def make_zip(version):
     raw = io.BytesIO()
     with zipfile.ZipFile(raw, "w") as z:
         z.writestr("GoldOracle/GoldOracle.toc", "## Version: " + version)
+        z.writestr("GoldOracle/GoldOracle_Forever.toc", "## Version: " + version)
         z.writestr("GoldOracle/Core.lua", f'local _, ns = ...\nns.VERSION = "{version}"\n')
         z.writestr("GoldOracle/Extra7.lua", "-- new file")
         z.writestr("GoldOracle/MarketData.lua", "GoldOracle_Market = {}  -- placeholder")
@@ -55,3 +56,22 @@ assert updater.update_addon(os.path.join(d, "nope"), logs.append, fetcher("9.0")
 assert updater.version_of('ns.VERSION = "0.19.10"') > updater.version_of('ns.VERSION = "0.19.9"')
 assert updater.app_update_url(fetcher("1.0")) is None, "not the exe: never offers an app update"
 print("updater test: ok")
+
+from unittest.mock import patch
+import common
+original_replace = os.replace
+def blocked(source, target):
+    if str(target).endswith("Core.lua") and os.path.basename(source).startswith("new"):
+        raise PermissionError("test locked file")
+    original_replace(source, target)
+
+with patch.object(common.os, "replace", blocked):
+    try:
+        updater.update_addon(d, logs.append, fetcher("0.30.0"))
+        raise AssertionError("locked update unexpectedly succeeded")
+    except PermissionError:
+        pass
+assert updater.installed_version(d) == (0, 20, 0)
+assert open(os.path.join(d, "GoldOracle.toc")).read() == "## Version: 0.20.0"
+assert open(os.path.join(d, "MarketData.lua")).read() == "REAL PRICES"
+print("addon rollback check: ok")

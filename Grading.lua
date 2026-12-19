@@ -22,7 +22,7 @@ ns.KindLabels = {
   pass = "Reagent knock-on effects", demand = "Product demand knock-on", trend = "Price momentum",
   raid = "Raid-week cycle", supply = "Stock vs sales", stat = "Statistical model",
   lead = "Other markets moving first", event = "Events and raid resets",
-  announce = "Announcements and blue posts",
+  announce = "Announcements and blue posts", floor = "Material costs", buyout = "Likely buy-outs",
 }
 
 -- Price nearest to time t (within `tol` seconds), from your scans and the market file.
@@ -51,14 +51,16 @@ function ns.LogPredictions()
       for k, v in pairs(p.contrib or {}) do c[k] = floor(v * 10000 + 0.5) / 10000 end
       -- also keep the 1- and 3-day forecasts so each horizon gets its own track record
       local p1, p3 = ns.Predict(p.id, 1), ns.Predict(p.id, 3)
-      table.insert(db.predLog, { t = now, id = p.id, cur = p.cur, pct = p.pct, c = c, p1 = p1.pct, p3 = p3.pct })
+      table.insert(db.predLog, { t = now, id = p.id, cur = p.cur, pct = p.pct, c = c, p1 = p1.pct, p3 = p3.pct,
+        raw1 = p1.confidenceInfo.raw, raw3 = p3.confidenceInfo.raw, raw7 = p.confidenceInfo.raw,
+        shown1 = p1.confidence, shown3 = p3.confidence, shown7 = p.confidence })
       n = n + 1
     end
   end
   return n
 end
 
-local function sign(x) if x > STABLE then return 1 elseif x < -STABLE then return -1 end return 0 end
+local function sign(x) if x >= STABLE then return 1 elseif x <= -STABLE then return -1 end return 0 end
 
 -- Normalised LMS: move each weight in proportion to how much its rule contributed.
 local function learn(c, actual, predicted)
@@ -86,6 +88,7 @@ function ns.GradePredictions()
         if ap and e.cur and e.cur > 0 then
           local a = max(-1, min(1, ap / e.cur - 1))
           table.insert(db.gradesShort, { t = e.t, id = e.id, h = days, pct = e[pk], actual = a,
+            raw = e["raw" .. days], shown = e["shown" .. days],
             hit = closeEnough(e[pk], a), dirHit = sign(e[pk]) == sign(a), v = 2 })
           e[gk] = true
         elseif now - e.t > (days + 2) * DAY then
@@ -104,7 +107,7 @@ function ns.GradePredictions()
         local dominant, dv = nil, 0
         for k, v in pairs(e.c) do if abs(v) > dv then dominant, dv = k, abs(v) end end
         table.insert(db.grades, {
-          t = e.t, id = e.id, pct = e.pct, actual = a,
+          t = e.t, id = e.id, pct = e.pct, actual = a, raw = e.raw7, shown = e.shown7,
           hit = closeEnough(e.pct, a), dirHit = sign(e.pct) == sign(a), kind = dominant, v = 2,
         })
         learn(e.c, a, pred)
@@ -117,6 +120,7 @@ function ns.GradePredictions()
     end
   end
   db.predLog = keep
+  ns.ClearCache()
   while #db.grades > 3000 do table.remove(db.grades, 1) end
   while #db.gradesShort > 4000 do table.remove(db.gradesShort, 1) end
   if graded > 0 then ns.Print(string.format("Graded %d forecasts from a week ago. /go accuracy", graded)) end
@@ -162,9 +166,24 @@ function ns.AccuracyLines()
     out[#out + 1] = string.format("Statistical model backtest: %s%.0f%% vs \"no change\", %.0f%% direction right (%d tests on %d items).",
       m.skill >= 0 and "better by " or "worse by ", math.abs(m.skill) * 100, m.hit * 100, m.tests, m.items)
   end
+  -- Compare the score actually displayed with outcomes, separately from model backtests.
+  for _, h in ipairs({1, 3, 7}) do
+    local n, total, hits = 0, 0, 0
+    local log = h == 7 and ns.db.grades or ns.db.gradesShort
+    for _, g in ipairs(log or {}) do
+      if (g.h or 7) == h and g.shown and g.dirHit ~= nil and g.t and g.t >= ns.Now() - (60 + h) * DAY then
+        n, total = n + 1, total + g.shown
+        if g.dirHit then hits = hits + 1 end
+      end
+    end
+    if n > 0 then
+      out[#out+1] = string.format("%d-day confidence shown: %.0f%% average, %.0f%% direction right (%d graded).",
+        h, total * 100 / n, hits * 100 / n, n)
+    end
+  end
   if a.n == 0 then
-    out[1] = "No graded forecasts yet. Forecasts are graded 7 days after they are made, using prices from your scans or the market data."
-    out[2] = string.format("Waiting to be graded: %d", #ns.db.predLog)
+    out[#out+1] = "No graded 7-day forecasts yet. Forecasts are graded 7 days after they are made, using prices from your scans or the market data."
+    out[#out+1] = string.format("Waiting to be graded: %d", #ns.db.predLog)
     return out
   end
   out[#out + 1] = string.format("7-day forecasts, last 60 days: %d graded. %.0f%% right (real change within 4 points of the forecast), %.0f%% got the direction right.",

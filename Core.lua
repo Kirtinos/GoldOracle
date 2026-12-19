@@ -3,15 +3,15 @@ local ADDON, ns = ...
 
 local DEFAULTS = {
   watch = {}, prices = {}, names = {}, signals = {}, newsSeen = {}, newsLog = {},
-  recipes = {}, links = {}, vendor = {}, lastFull = 0, farmStats = {},
+  recipes = {}, links = {}, vendor = {}, lastFull = 0,
   predLog = {}, grades = {}, weights = {}, chars = {}, alerts = {}, nprices = {}, snipeStats = {}, events = {},
   ledger = { events = {}, stock = {}, mailSeen = {} },
   money = { tx = {}, worth = {} },
-  opts = { tooltip = true, bartering = false, recordAll = false, region = nil, zoneHints = true, modules = {}, horizon = 7,
+  opts = { tooltip = true, bartering = false, recordAll = false, region = nil, modules = {}, horizon = 7,
     watchChat = true, watchSound = false },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.20.19"
+ns.VERSION = "0.30.3"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -59,6 +59,10 @@ function ns.InitDB(saved)
       if (b.bought or 0) <= 0 then b.bought, b.cost = 0, 0 end
     end
     db.ledgerFix1 = true
+  end
+  if not db.opts.astralIntroduced then
+    db.opts.previousTheme = db.opts.theme
+    db.opts.theme, db.opts.astralIntroduced = "midnight", true
   end
   db.schema = SCHEMA
   db.created = db.created or time()
@@ -197,12 +201,14 @@ local function itemFromArg(arg)
   return e and e.id
 end
 
--- Every command, grouped. Printed by a plain /go (and /go help).
+-- Every command, grouped. Printed by /go help.
 ns.ItemFromArg = itemFromArg
 
 local HELP = {
   { "Windows", {
     { "show", "open or close GoldOracle (or click the minimap coin)" },
+    { "today", "trading opportunities and alerts" },
+    { "invest", "open purchases, cost and estimated gain" },
     { "posts", "items touched by a hotfix or blue post in the last 7 days" },
     { "operations", "(or /go ops) snipes, vendor snipes, Blackwater arbitrage, undercuts, resets, sell list" },
     { "ledger", "sales, purchases and profit for all your characters" },
@@ -263,10 +269,8 @@ function ns.DataSummary()
   local db = ns.db
   local prices = 0
   for _, h in pairs(db.prices) do prices = prices + #h end
-  local sessions = 0
-  for _, st in pairs(db.farmStats) do sessions = sessions + (st.sessions or 0) end
-  return string.format("%d price records, %d graded forecasts, %d ledger entries, %d farm sessions, %d characters",
-    prices, #db.grades + #(db.gradesShort or {}), #db.ledger.events, sessions, ns.CountKeys(db.chars))
+  return string.format("%d price records, %d graded forecasts, %d ledger entries, %d characters",
+    prices, #db.grades + #(db.gradesShort or {}), #db.ledger.events, ns.CountKeys(db.chars))
 end
 
 function ns.PrintHelp()
@@ -282,11 +286,13 @@ end
 local function slash(msg)
   local cmd, rest = (msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
   cmd = string.lower(cmd or "")
-  if cmd == "" or cmd == "help" or cmd == "?" then ns.PrintHelp()
-  elseif cmd == "show" or cmd == "ui" or cmd == "open" then
+  if cmd == "help" or cmd == "?" then ns.PrintHelp()
+  elseif cmd == "" or cmd == "show" or cmd == "ui" or cmd == "open" then
     local any = false
     for _, p in pairs(ns.panes) do if p:IsShown() then p:Hide(); any = true end end
-    if not any then ns.ShowPane(ns.db.opts.lastPane or "forecast") end
+    if not any then ns.ShowPane("today") end
+  elseif cmd == "today" then ns.ShowPane("today"); ns.TodayView("ideas")
+  elseif cmd == "invest" then ns.ShowPane("today"); ns.TodayView("invest")
   elseif cmd == "forecast" then ns.ShowPane("forecast")
   elseif cmd == "posts" then ns.ShowPane("forecast"); ns.SetForecastFilter("posts")
   elseif cmd == "modules" then ns.ToggleModules()
@@ -383,7 +389,7 @@ local function slash(msg)
   elseif cmd == "bartering" then ns.db.opts.bartering = (rest == "on"); ns.Print("Bartering: " .. tostring(ns.db.opts.bartering))
   elseif cmd == "tooltip" then ns.db.opts.tooltip = (rest ~= "off"); ns.Print("Tooltip: " .. tostring(ns.db.opts.tooltip))
   elseif cmd == "clear" then ns.db.signals = {}; ns.db.newsSeen = {}; ns.db.newsLog = {}; ns.Print("Signals cleared."); ns.RefreshUI()
-  else ns.Print("Unknown command. Type /go to see them all.") end
+  else ns.Print("Unknown command. Type /go help to see them all.") end
 end
 
 -- Run fn; if it errors, print the error in chat instead of failing silently (the game
@@ -415,7 +421,8 @@ local FILE_CHECK = {
     "MoneySummary", "RecordWorth", "ClassifyMoney", "SaleCategory", "MoneyTransactions" },
   { "History.lua", "LoadHistory", "HistoryFor", "HistoryURL", "PrintHistory" },
   { "Health.lua", "LoginHealth", "PrintHealth" },
-  { "FarmsData.lua" },
+  { "Inventory.lua", "SnapshotChar", "CountOwned", "ItemValue" },
+  { "Today.lua", "ToggleToday", "CheckTradeAlerts" },
   { "Round.lua" },
   { "Extra1.lua", "ReadGameCalendar", "SaveCalendarHolidays", "RequestGameCalendar" },
 }
@@ -426,7 +433,6 @@ function ns.CheckFiles()
     for i = 2, #f do
       if ns[f[i]] == nil then gone = true; ns[f[i]] = function() end end
     end
-    if f[1] == "FarmsData.lua" and type(ns.Farms) ~= "table" then gone = true; ns.Farms = {}; ns.FallbackPrice = ns.FallbackPrice or {} end
     if f[1] == "Round.lua" and not ns.MEDIA then gone = true end   -- square corners until a restart
     if gone then missing[#missing + 1] = f[1] end
   end
@@ -434,6 +440,11 @@ function ns.CheckFiles()
   if type(GoldOracle_PastPrices) ~= "table" then GoldOracle_PastPrices = { generated = 0, items = {} } end
   local gone = {}
   for _, m in ipairs(missing) do gone[m] = true end
+  if gone["Today.lua"] or gone["Inventory.lua"] then
+    ns.ToggleToday = function() ns.ShowPane("forecast") end
+    ns.TodayView, ns.CheckTradeAlerts, ns.RefreshToday = function() end, function() end, function() end
+    ns.CharKey = ns.CharKey or function() return UnitName("player") end
+  end
   if gone["Money.lua"] then
     ns.MoneySummary = function() return { inTotal = 0, outTotal = 0, net = 0, cats = {}, byChar = {}, n = 0 } end
     ns.MoneyCats, ns.MoneyCatByKey = ns.MoneyCats or {}, ns.MoneyCatByKey or {}
@@ -488,8 +499,8 @@ f:SetScript("OnEvent", function(_, event, ...)
     listen("REPLICATE_ITEM_LIST_UPDATE")
     listen("TRADE_SKILL_SHOW")
     listen("GET_ITEM_INFO_RECEIVED")
-    for _, e in ipairs({ "PLAYER_MONEY", "CHAT_MSG_LOOT", "PLAYER_DEAD", "ZONE_CHANGED_NEW_AREA",
-      "MERCHANT_SHOW", "MERCHANT_CLOSED", "MAIL_SHOW", "MAIL_CLOSED", "SKILL_LINES_CHANGED",
+    for _, e in ipairs({ "PLAYER_MONEY", "CHAT_MSG_LOOT",
+      "MERCHANT_SHOW", "MERCHANT_CLOSED", "MAIL_SHOW", "MAIL_CLOSED",
       "MAIL_INBOX_UPDATE", "COMMODITY_PRICE_UPDATED", "COMMODITY_PURCHASE_SUCCEEDED",
       "COMMODITY_PURCHASE_FAILED", "OWNED_AUCTIONS_UPDATED", "AUCTION_CANCELED",
       "BAG_UPDATE_DELAYED", "BANKFRAME_OPENED", "PLAYERBANKSLOTS_CHANGED", "PLAYER_LOGOUT",
@@ -498,9 +509,7 @@ f:SetScript("OnEvent", function(_, event, ...)
       "CALENDAR_UPDATE_EVENT_LIST" }) do
       listen(e)
     end
-    ns.PlayerProfile()
     ns.MoneyInit()
-    ns.ResumeSession()
     ns.MinimapButton()
     if not ns.db.opts.bindAsked then ns.db.opts.bindAsked = true; C_Timer.After(6, function() ns.BindKey(false) end) end
     if ns.missingFiles and #ns.missingFiles > 0 then
@@ -525,8 +534,7 @@ f:SetScript("OnEvent", function(_, event, ...)
       ns.SnapshotChar("all")
       ns.CooldownLogin()
       ns.CheckAlertsMarket()
-      local line = ns.GoalProgressLine()
-      if line then ns.Print(line .. "  /go plan") end
+      ns.CheckTradeAlerts()
     end)
   elseif event == "AUCTION_HOUSE_SHOW" then
     ns.ahOpen = true
@@ -544,13 +552,12 @@ f:SetScript("OnEvent", function(_, event, ...)
   elseif event == "AUCTION_HOUSE_CLOSED" then
     ns.ahOpen = false; ns.StopScan(); ns.CancelReplicate(); ns.buy = nil; ns.atNeutral = nil
     ns.MoneyContext("ah", false)
-    if ns.SessionInfo() then ns.SessionInfo().lastMoney = GetMoney() end
   elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then ns.OnCommodityResults(...)
   elseif event == "ITEM_SEARCH_RESULTS_UPDATED" then ns.OnItemResults(...)
   elseif event == "REPLICATE_ITEM_LIST_UPDATE" then ns.OnReplicateList()
   elseif event == "TRADE_SKILL_SHOW" then C_Timer.After(1, ns.SnapshotRecipes)
   elseif event == "GET_ITEM_INFO_RECEIVED" then ns.OnItemInfo(...)
-  elseif event == "PLAYER_MONEY" then ns.OnMoneyTx(); ns.OnMoney(); ns.SnapshotChar("gold")
+  elseif event == "PLAYER_MONEY" then ns.OnMoneyTx(); ns.SnapshotChar("gold")
   elseif event == "BAG_UPDATE_DELAYED" then
     if not ns.bagTimer then
       ns.bagTimer = true
@@ -568,23 +575,18 @@ f:SetScript("OnEvent", function(_, event, ...)
       ns.cdTimer = true
       C_Timer.After(2, function() ns.cdTimer = nil; ns.CheckItemCooldowns() end)
     end
-  elseif event == "CHAT_MSG_LOOT" then ns.OnLoot(...); ns.LedgerOnLoot(...)
+  elseif event == "CHAT_MSG_LOOT" then ns.LedgerOnLoot(...)
   elseif event == "MAIL_INBOX_UPDATE" then                -- fires in bursts while mail loads
     if not ns.mailTimer then
       ns.mailTimer = true
       C_Timer.After(0.5, function() ns.mailTimer = nil; ns.ScanMail() end)
     end
-  elseif event == "PLAYER_DEAD" then ns.OnDeath(false)
-  elseif event == "ZONE_CHANGED_NEW_AREA" then ns.OnZone()
-  elseif event == "SKILL_LINES_CHANGED" then ns.PlayerProfile()
   elseif event == "MERCHANT_SHOW" then ns.atMerchant = true; ns.MoneyContext("merchant", true)
   elseif event == "MERCHANT_CLOSED" then
     ns.atMerchant = false; ns.MoneyContext("merchant", false)
-    if ns.SessionInfo() then ns.SessionInfo().lastMoney = GetMoney() end
   elseif event == "MAIL_SHOW" then ns.atMailbox = true; ns.MoneyContext("mailbox", true); ns.ScanMail()
   elseif event == "MAIL_CLOSED" then
     ns.atMailbox = false; ns.MoneyContext("mailbox", false)
-    if ns.SessionInfo() then ns.SessionInfo().lastMoney = GetMoney() end
   elseif event == "TRADE_SHOW" then ns.MoneyContext("trade", true)
   elseif event == "TRADE_CLOSED" then ns.MoneyContext("trade", false)
   elseif event == "TAXIMAP_OPENED" then ns.MoneyContext("taxi", true)

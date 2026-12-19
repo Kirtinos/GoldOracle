@@ -85,5 +85,16 @@ with tempfile.TemporaryDirectory() as tmp:
               "113", None, {}, now)
     with open(os.path.join(tmp, "MarketData.lua"), encoding="utf-8") as file:
         assert "rs={t=360000,base=100,price=150,units=90,relist=140}" in file.read()
+    for k in range(48):
+        fa.add_cover(history, "113", now - k*hour, hour)
+    history.execute("INSERT INTO sold VALUES (?,?,?,?,?)", (now-30*hour, "113", 5, 30, 3000))
+    measured = fa.item_block(history, "113", 5, now)
+    assert measured["stockRatio"] == .7 and measured["salesRatio"] == 3
+    history.execute("INSERT INTO meta VALUES ('umbral_house','113')")
+    history.execute("CREATE TABLE ext_daily(item,day,mkt)")
+    history.executemany("INSERT INTO ext_daily VALUES (?,?,?)",
+                        [(5,(jump//86400-k)*86400,100+k) for k in range(1,32)])
+    assert fa.model_block(history, "113", 5, now, [])[0]["bt7"] > 10
+    assert fa.model_block(history, "113", 5, now+86400, [])[0] is None
     history.close()
 print("buy-out and latest price tests: ok")

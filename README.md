@@ -7,17 +7,20 @@ in game and estimates whether item prices will rise or fall over the next ~7 day
 1. Copy the `GoldOracle` folder to
    `World of Warcraft\_forever_\Interface\AddOns\`
 2. Start the game (a new addon needs a full restart, not just /reload).
-3. Type `/go` to see every command, or click the gold coin on the minimap.
+3. Type `/go` to open Today or `/go help` for the command list.
 
-## Windows
-GoldOracle is one window with tabs: **Forecast, Operations, Ledger** (and **Tools** when a
-tool module is on). Open it with the minimap coin (left-click opens or closes it,
-right-click goes to Operations, drag to move it) or `/go show`. All tabs share one
-position, so drag the window once and it stays put. Each tab starts with four summary
-cards. Escape closes it.
+## GoldOracle 0.30
+**Today** brings together trading opportunities, open purchases and alerts.
+Select an item for details or Shift-click to open Market. Use `/go invest`
+to check how long you have held items and what price covers the auction cut.
+Purchases are matched to sales oldest first for each character. Transfers and
+consumption can leave open purchases. Check your bags before listing.
+Older pooled records stay separate. Cash flow includes unmatched transactions.
 
-The Farms and Plan tabs were removed in v0.18. The farm data is still used behind the
-scenes (a blue post about Felwood is linked to Felwood's herbs).
+Use **A-** and **A+** to adjust window scale. Settings includes text size,
+fonts and themes. Optional key bindings open Today and move between tabs.
+The window remembers its position. Escape closes it. Farming and Planning
+have been removed. News still uses zone and item associations in Items.lua.
 
 ## Getting the hotfix news in
 Addons can't use the internet, so there are two ways:
@@ -63,16 +66,19 @@ twice an hour) and publishes them on the
 repository's **data** release. A friend's companion just downloads them. This needs the
 repository to be public, and works for players on the same auction house as you.
 
-Send your friends this (from **Releases → GoldOracle Companion**):
+### One download for Windows
 
-1. Download `GoldOracle.zip` and unpack it into `World of Warcraft\_forever_\Interface\AddOns`, so there's an `AddOns\GoldOracle` folder. Restart the game once.
-2. Download `GoldOracleCompanion.exe`, put it anywhere outside the addon folder (the Desktop is fine), and run it. If Windows warns, click **More info → Run anyway**.
-3. That's all. Without a `config.ini` the app is in **Shared** mode: it checks for fresh prices, news and past prices every 30 minutes and downloads them when there are new ones. If it can't find the WoW folder, click **WoW folder…** and pick it.
-4. In game, `/reload` to load new prices. Tick **Start with Windows** to keep it running.
+1. Download **GoldOracleCompanion.exe** from the GoldOracle Companion release.
+   Keep it outside the AddOns folder, for example on the Desktop.
+2. Run it and click **Install GoldOracle**. If prompted, choose your World of
+   Warcraft folder. The app installs the bundled addon with its first download
+   of prices, news and history. No Python, API keys or config editing required.
+3. Start or restart WoW Forever and type `/go`.
 
-After that there's nothing to download again. Each hourly update the app also checks the
-release: a newer addon is installed by itself (your prices and saved data are never touched;
-`/reload` to use it), and a newer app shows an **Update app** button that swaps it in one click.
+An internet connection is required. The shared feed is for the same EU Horde
+auction house. Keep the companion open for 30-minute checks. Use `/reload`
+after price updates. Restart WoW when the addon file list changes.
+**Start with Windows** is optional. The companion remembers the chosen folder.
 
 ## CurseForge
 
@@ -165,7 +171,7 @@ age. Each item's forecast panel shows the changes that touched it.
 - **Rounded, soft windows** with dark cards on a coloured background and a soft shadow
   in the bottom-right corner.
 - **Settings** (header button):
-  - **Theme:** Gold (amber to burnt orange), Horde (Horde red), Arcane (deep purple) or
+  - **Theme:** Astral (violet and gold skyline, default), Gold (amber to burnt orange), Horde (Horde red), Arcane (deep purple) or
     Frost (deep blue) and Noir (near-black with gold, v0.19). Click a preview card; it switches straight away, no `/reload`.
   - **Text size** (11-20), **window size** and **body font** (clean Arial or classic
     Friz). These also apply at once; a new text size spaces the list rows after `/reload`.
@@ -198,7 +204,7 @@ the windows just have square corners.
 
 | What | Where it's kept |
 |---|---|
-| Prices, forecasts and grades, ledger, farm sessions, goals, alerts, events, settings | WoW saves these in `WTF\Account\<account>\SavedVariables\GoldOracle.lua` |
+| Prices, forecasts and grades, ledger, alerts, events, settings | WoW saves these in `WTF\Account\<account>\SavedVariables\GoldOracle.lua` |
 | Companion settings (`config.ini`), market history, fetched news | `%LOCALAPPDATA%\GoldOracle` |
 | Daily backups of the WoW file above (last 14 days) | `%LOCALAPPDATA%\GoldOracle\backups`: made by `run_companion.bat`, `import_past_prices.bat` or `backup_now.bat` (no Battle.net keys needed) |
 
@@ -214,7 +220,7 @@ the windows just have square corners.
 
 **Backups:**
 - WoW only saves addon data when you log out, `/reload` or disconnect. A game crash
-  loses that session's changes, so `/reload` after a big farming or trading session.
+  loses that session's changes, so `/reload` after a big trading session.
 - WoW also keeps a `GoldOracle.lua.bak` next to the saved file.
 - If the saved file is ever lost or damaged, close WoW and double-click
   `restore_backup.bat`. It lists the daily backups and puts back the one you pick. Your
@@ -231,8 +237,6 @@ Your own sell-through from the ledger is shown too. It appears in tooltips and t
 forecast window, and feeds two other features:
 - **Forecasts:** lots of stock and few sales pushes the forecast down, and stock that
   sells out pushes it up.
-- **Farm rankings:** a farm's value drops if the market can't absorb what it produces.
-  The farm details flag this as "market can only take part of this".
 
 Sales are estimated by comparing hourly snapshots. A listing that disappears while
 it still had hours left probably sold. Cancelled listings look the same, so items with
@@ -300,14 +304,26 @@ as forecasts are graded.
 | **Black Market price cap** | Nothing is forecast above it |
 
 **Statistical model:**
-- **How it's built:** the companion fits a damped Holt-Winters model to each item's
-  price in 6-hour steps. Once it has two weeks of data it also learns the item's weekly
-  pattern.
-- **Backtest:** it replays past weeks to check how the model would have done against
-  "no change", so it's tuned from day one. That backtest sets how much the addon trusts
-  the model for each item. `/go accuracy` shows the result.
+- **How it works** ? For each item and time frame, GoldOracle compares a trend,
+  a partial return toward the recent median, and (for shorter forecasts) a weekly
+  pattern against a steady price. It can use older daily market prices while it
+  builds up four weeks of local scans. Missing prices never count as test results.
+- **Backtest** ? Each replay uses only results already available on that date.
+  A method must beat a steady price in two separate periods and win most comparisons.
+  Otherwise the statistical forecast stays flat. News, events and supply can still
+  move the final forecast. Confidence also uses your last 20 graded directions
+  for that item and time frame.
+- **Confidence** estimates whether the direction will be right (up, down or
+  stable within 4%). Hover over a Forecast row or the chart's Confidence card.
+  Few tests, old prices and low or unknown sales reduce the initial score.
+  Starting in 0.30.1 the addon saves both the initial score and the one shown.
+  It learns from graded calls across items in ten-point bands, separately for
+  steady and moving prices and for each horizon. Sparse bands start with 20
+  observations' worth of weight at their midpoint. Neighboring bands are
+  smoothed to keep scores in order. Older grades still inform item records.
+  `/go accuracy` compares average confidence shown with actual direction hits.
 - **Weekly pattern:** rows show when the item is usually cheapest and priciest, in your
-  local time. When the model knows an item's weekly pattern, the built-in raid-reset
+  local time. When the forecast uses an item's weekly pattern, the built-in raid-reset
   rule is skipped so it isn't counted twice.
 
 **Time frames:** 1, 3 or 7 days. Use the buttons at the bottom right of the
@@ -378,7 +394,7 @@ scans over 7 days. It's always capped at the Black Market vendor's price, so you
 buy Black Lotus or Arcane Crystal above 50g.
 
 **How deals are found:**
-- **Snipe pass** button or `/go snipe`: checks your watchlist, your farm drops and the
+- **Snipe pass** button or `/go snipe`: checks your watchlist and the
   100 busiest items in the market data, then stops.
 - **Full scan:** checks the whole auction house, at most once per 15 minutes.
 - **Your own searches:** anything you look up in the auction house is checked too.
@@ -472,7 +488,8 @@ sold, price or amount listed, and pick an item to see:
 - how many sold in the last 24 hours
 - its day: the cheapest and dearest hours, in your time, with the hours it sells most
 
-**Alt-click** any item (bags, bank, chat links, GoldOracle's lists) to open it here.
+**Alt-click** any item (bags, bank, chat links, GoldOracle's lists) to show just that item.
+Edit or clear the search box to search by name again.
 "Track it" adds the item to your tracked list, for forecasts and alerts in the Forecast tab.
 The first time you open the tab, GoldOracle loads the names of items the game hasn't shown you
 yet in the background (the footer counts them down). History builds up from the day you
@@ -627,7 +644,7 @@ Besides hotfixes, GoldOracle reads Blizzard's announcements and other blue posts
   Maintenance and restart dates are ignored. These events say "from a blue post" in the
   calendar; remove a wrong one with `/go event remove <number>`.
 - **Named things link to items.** A raid named in a post links to raid consumables,
-  a zone to what is farmed there (from the Farms data), a profession to its materials,
+  a zone to its local materials, a profession to its materials,
   Argent Dawn to its turn-ins. "Herb nodes in Felwood respawn faster" lowers the forecast
   for Felwood's herbs; "new alchemy recipes" raises herbs.
 - **They count less than hotfixes** and have their own line in forecast grading
@@ -640,8 +657,9 @@ professions, not only hotfixes.
 
 ## Crafting cost floor (v0.12.8)
 
-Forecasts for crafted items don't go below 85% of what the materials cost (plus the 5%
-auction cut): crafters stop making items that sell for less. Your own recipes from
+When a crafted item sells for less than 85% of break-even including the auction
+cut, the forecast allows a small rise for reduced restocking. It can still predict
+a fall or a price well below cost. Your own recipes from
 profession windows are used first; flasks, main potions, Arcanite and Mooncloth are built in
 with Forever's current amounts.
 
@@ -656,7 +674,6 @@ with Forever's current amounts.
   | File | What it holds |
   |---|---|
   | `Items.lua` | Known items, recipe links, Black Market price caps |
-  | `FarmsData.lua` | Farm spots, yields, starting prices (`ns.FarmsDataVersion`) |
   | `History.lua` | Blizzard's changes since launch (`ns.HistoryVersion`). Adding entries and bumping the version loads them once on everyone's next login. |
   | `Disenchant.lua` | Disenchant tables |
 

@@ -36,7 +36,17 @@ local MIN_GAP = 600            -- keep at most one sample per item every 10 minu
 local FULLSCAN_COOLDOWN = 15 * 60
 
 -- qty: how many were listed when the price was read (for the chart's volume bars)
-function ns.RecordPrice(id, unitPrice, name, qty)
+-- Only distrust ambiguous replicate readings. A direct search or the next
+-- house snapshot can still establish a genuine jump in either direction.
+local function suspectScan(id, price, now)
+  local m = ns.market
+  local quote = m and m.all and m.all[id]
+  if not quote or not m.allTs or math.abs(now - m.allTs) > 3600 then return false end
+  local ref = quote[1]
+  return ref and ref > 0 and (price > ref * 3 or price * 3 < ref)
+end
+
+function ns.RecordPrice(id, unitPrice, name, qty, fullScan)
   if not id or not unitPrice or unitPrice <= 0 then return end
   if ns.ForgetPrediction then ns.ForgetPrediction(id) end
   local db = ns.db
@@ -47,6 +57,7 @@ function ns.RecordPrice(id, unitPrice, name, qty)
     return
   end
   if name and not ns.Items[id] then db.names[id] = name end
+  if fullScan and suspectScan(id, unitPrice, ns.Now()) then return end
   local h = db.prices[id]
   if not h then h = {}; db.prices[id] = h end
   local now = ns.Now()
@@ -152,7 +163,7 @@ function ns.OnReplicateList()
     if held then decide() end
     local c = 0
     for id, p in pairs(best) do
-      if ns.db.watch[id] or ns.Items[id] or ns.FallbackPrice[id] or ns.db.opts.recordAll then ns.RecordPrice(id, p, names[id], qty[id]) end
+      if ns.db.watch[id] or ns.Items[id] or ns.FallbackPrice[id] or ns.db.opts.recordAll then ns.RecordPrice(id, p, names[id], qty[id], true) end
       if names[id] and not ns.Items[id] then ns.db.names[id] = names[id] end
       c = c + 1
     end
@@ -266,20 +277,16 @@ function ns.ScanIDs(ids, label)
   if not ticker then ticker = C_Timer.NewTicker(0.25, sendNext) end
 end
 
-function ns.ScanWatchlist(farmsToo)
+function ns.ScanWatchlist()
   local ids = {}
   for id in pairs(ns.db.watch) do ids[id] = true end
-  if farmsToo ~= false and ns.FarmItemIDs then
-    for id in pairs(ns.FarmItemIDs()) do ids[id] = true end   -- drops of the farms you can do
-  end
   ns.ScanIDs(ids, "Price check")
 end
 
--- Snipe pass: your watchlist, farm drops, and the busiest items in the market data.
+-- Snipe pass: your watchlist, tracked items, and the busiest items in the market data.
 function ns.SnipePass()
   local ids = {}
   for id in pairs(ns.db.watch) do ids[id] = true end
-  if ns.FarmItemIDs then for id in pairs(ns.FarmItemIDs()) do ids[id] = true end end
   for id in pairs(ns.Items) do ids[id] = true end
   if ns.market and ns.market.items then
     local busy = {}

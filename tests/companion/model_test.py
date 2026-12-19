@@ -37,4 +37,24 @@ cfg = {"addon_dir": os.path.join(tmp, "addon"), "wtf_dir": "", "region": "eu", "
 t0 = time.time()
 n = fa.export(db, cfg, "113", None, {"113": "Horde Auction House"}, now, [("lead:us:pvp:horde", "US PvP Horde")])
 assert n >= 1, "export wrote no items"
+assert 'method1="' in fa.lua_model(m) and 'bt3=' in fa.lua_model(m)
+daily = [(d*86400, 1000 + d*10) for d in range(35)]
+assert model.model_item(daily, daily=True)["method7"] == "trend"
+flat = model.model_item([(t, 1000) for t, _ in daily], daily=True)
+assert flat["method7"] == "flat" and flat["h7"] == 0
+assert model.model_item(daily[::4], daily=True) is None
+# Each reported test must match a fresh forecast made with only the prefix.
+for days in (1, 3, 7):
+    path = [(t, p if k < 20 else 1500-k*12) for k,(t,p) in enumerate(daily)]
+    first, y = model.bucket_series(path, 86400)
+    full = model.evaluate(y, set(range(len(y))), 1, days)
+    err = naive = 0
+    for end in range(3, len(y)-days):
+        change = model.evaluate(y[:end+1], set(range(end+1)), 1, days)[0]
+        move = y[end+days]-y[end]
+        err += abs(change-move)
+        naive += abs(move)
+    assert abs(full[2] - (1-err/naive)) < 1e-8
+assert model.model_item(daily[:18], daily=True)["method7"] == "flat"
+print("adaptive selection and walk-forward scores: ok")
 print("exported", n, "items in", round(time.time() - t0, 2), "s")

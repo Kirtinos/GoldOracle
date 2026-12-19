@@ -158,6 +158,13 @@ end
 ns.SplitSentences = splitSentences
 
 -- text: notes; src: title; t: epoch seconds the notes were posted.
+function ns.CategoryMention(line, category)
+  local l = lower(line or "")
+  if find(l, "%f[%a]quests?%f[%A]") or find(l, "%f[%a]writs?%f[%A]") then return false end
+  -- A singular "Potion of ..." can name an item we don't track.
+  return find(l, "%f[%a]" .. category .. "s%f[%A]") ~= nil
+end
+
 function ns.ParseNotes(text, src, t)
   local signals, unchanged = {}, {}
   if not text or text == "" then return signals end
@@ -174,7 +181,7 @@ function ns.ParseNotes(text, src, t)
     -- "raid flasks now require ..." with no item names: apply to the whole category
     if kind and #hits == 0 then
       for _, cw in ipairs(CATWORDS) do
-        if find(l, cw[1], 1, true) then
+        if ns.CategoryMention(l, cw[1]) then
           for id, info in pairs(ns.Items) do
             if info.cat == cw[2] then hits[#hits + 1] = { id = id, name = info.name, pos = 0, stop = 0, viaCat = true } end
           end

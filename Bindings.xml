@@ -5,4 +5,13 @@
   <Binding name="GOLDORACLE_SNIPE" category="ADDONS">
     GoldOracle_KeySnipe()
   </Binding>
+  <Binding name="GOLDORACLE_TODAY" category="ADDONS">
+    GoldOracle_KeyToday()
+  </Binding>
+  <Binding name="GOLDORACLE_NEXT" category="ADDONS">
+    GoldOracle_KeyPane(1)
+  </Binding>
+  <Binding name="GOLDORACLE_PREV" category="ADDONS">
+    GoldOracle_KeyPane(-1)
+  </Binding>
 </Bindings>

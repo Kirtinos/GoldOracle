@@ -51,6 +51,7 @@ gen, items = app.market_status(tmp)
 assert gen == 1797442313 and items == 2, (gen, items)
 assert app.market_status(os.path.join(tmp, "nope")) == (None, 0)
 # shared mode: download the three files into the addon folder; a bad market file is refused
+app.SHARED_INI = os.path.join(tmp, "shared.ini")
 addon = os.path.join(tmp, "GoldOracle")
 os.makedirs(addon)
 open(os.path.join(addon, "GoldOracle.toc"), "w").close()
@@ -58,7 +59,7 @@ assert app._is_addon_dir(addon)
 got = []
 def fetch(u):
     got.append(u)
-    return b"GoldOracle_Market = { generated = 1 }" if u.endswith("MarketData.lua") else b"-- data"
+    return app.common.DATA_MARKERS[os.path.basename(u)] + b" = { generated = 1 }"
 q = queue.Queue()
 app.run_shared(q, addon, url="https://example.invalid/", fetch=fetch)
 ev = []
@@ -84,3 +85,80 @@ while not q.empty():
 assert ev[-1] == ("done", False)
 assert open(os.path.join(addon, "MarketData.lua"), "rb").read().startswith(b"GoldOracle_Market"), "good file was replaced"
 print("companion app test: ok")
+
+def partial(u):
+    if u.endswith("NewsData.lua"):
+        raise OSError("test interrupted download")
+    return fetch(u).replace(b"generated = 1", b"generated = 2")
+app.run_shared(queue.Queue(), addon, url="https://example.invalid/", fetch=partial)
+assert b"generated = 1" in open(os.path.join(addon,"MarketData.lua"),"rb").read()
+print("partial refresh check: ok")
+
+def mixed_release(url):
+    if url == app.DATA_API:
+        return _json.dumps({"assets": [{"name": "prices.sha256", "updated_at": "2026-12-19T00:00:00Z"}]}).encode()
+    if url.endswith("prices.sha256"):
+        return b"bad  MarketData.lua"
+    return fetch(url).replace(b"generated = 1", b"generated = 2")
+q = queue.Queue()
+app.run_shared(q, addon, url="https://example.invalid/", fetch=mixed_release)
+assert list(q.queue)[-1] == ("done", False)
+assert b"generated = 1" in open(os.path.join(addon, "MarketData.lua"), "rb").read()
+
+from datetime import datetime, timezone
+run = {"conclusion": "success", "updated_at": datetime.now(timezone.utc).isoformat(), "jobs_url": "jobs"}
+def status_fetch(url):
+    if url == "jobs":
+        return b'{"jobs":[{"steps":[{"name":"Collect","conclusion":"success"},{"name":"Upload the snapshot","conclusion":"skipped"}]}]}'
+    return _json.dumps({"workflow_runs": [run]}).encode()
+assert "No new Blizzard" in app.cloud_status(status_fetch)
+run["updated_at"] = "2020-01-01T00:00:00Z"
+assert "two hours" in app.cloud_status(status_fetch)
+run["conclusion"] = "failure"
+assert "failed" in app.cloud_status(status_fetch)
+print("mixed release and cloud diagnostics: ok")
+
+# Clean Windows install from the same allowlisted bundle as the frozen app.
+import pathlib
+from unittest.mock import patch
+with tempfile.TemporaryDirectory() as work:
+    root = pathlib.Path(work)
+    wow = root / "Games 100%" / "World of Warcraft"
+    addons = wow / "_forever_" / "Interface" / "AddOns"
+    addons.mkdir(parents=True)
+    target = addons / "GoldOracle"
+    for pick in (wow, wow / "_forever_", addons.parent, addons, target):
+        assert app.install_target(pick) == str(target)
+    assert app.install_target(wow / "_retail_") is None
+    assert app.install_target(root) is None
+    app.updater.build_bundle(ROOT, root / "starter.zip")
+    with patch.object(app.common, "BUNDLE", work), patch.object(app.common, "DATA_DIR", work), \
+            patch.object(app, "SHARED_INI", str(root / "shared.ini")):
+        version, files = app.updater.addon_files(app.updater.bundled_addon())
+        assert not app.updater.KEEP.intersection(files)
+        assert all(k.endswith((".toc", ".lua", ".tga", ".xml")) for k in files)
+        assert "media/Twilight.tga" in files
+        def public(url):
+            if url == app.DATA_API:
+                return b'{"assets":[{"updated_at":"2026-12-19T06:00:00Z"}]}'
+            return fetch(url)
+        def interrupted(url):
+            if url.endswith("PastPrices.lua"):
+                raise OSError("test interrupted download")
+            return public(url)
+        q = queue.Queue()
+        app.run_shared(q, str(target), fetch=interrupted)
+        assert list(q.queue)[-1] == ("done", False) and not target.exists()
+        q = queue.Queue()
+        app.run_shared(q, str(target), fetch=public)
+        assert list(q.queue)[-1] == ("done", True), list(q.queue)
+        assert app.find_addon_dir() == str(target)
+        assert app.updater.installed_version(target) == version
+        assert not (root / "config.ini").exists()
+        assert all((target / name).is_file() for name in app.SHARED_FILES)
+        original = (target / "Core.lua").read_bytes()
+        (target / "MarketData.lua").write_text("GoldOracle_Market = { generated = 0 }")
+        app.run_shared(queue.Queue(), str(target), fetch=public)
+        assert app.market_status(target)[0] == 1
+        assert (target / "Core.lua").read_bytes() == original
+print("one-download install, retry and placeholder recovery: ok")

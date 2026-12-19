@@ -144,10 +144,8 @@ def write_lua(db, addon_dir, ids, now):
             n += 1
     lines += ["  },", "}"]
     path = os.path.join(addon_dir, "PastPrices.lua")
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(lines) + "\n")
-    os.replace(tmp, path)
+    import common
+    common.publish_data(path, lines)
     return n
 
 

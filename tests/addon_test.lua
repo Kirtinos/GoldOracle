@@ -161,26 +161,8 @@ local before = #ns.db.signals; ns.ProcessExternalNews(); assert(#ns.db.signals =
 print("\nFORECASTS")
 for _, p in ipairs(ns.ForecastAll()) do print(ns.FormatForecast(p, true)) end
 SlashCmdList.GOLDORACLE("explain Black Lotus")
-print("\nBEST FARMS (mage + herbalism, before any scans)")
-SlashCmdList.GOLDORACLE("best")
 -- prices arrive from a scan
 for id, p in pairs({[8846]=7000, [13463]=7000, [13466]=8000, [14256]=20000, [14047]=800}) do commodity[id]=p; core:Fire("COMMODITY_SEARCH_RESULTS_UPDATED", id) end
-print("\nafter scan:"); SlashCmdList.GOLDORACLE("best")
--- a measured 1-hour session on the Felwood herb loop
-core:Fire("ZONE_CHANGED_NEW_AREA")
-core:Fire("AUCTION_HOUSE_CLOSED"); SlashCmdList.GOLDORACLE("farm start herb_felwood")
-for i=1,30 do core:Fire("CHAT_MSG_LOOT", "You receive loot: |cffffffff|Hitem:8846::::::::60:::::|h[Gromsblood]|h|rx2.") end
-core:Fire("CHAT_MSG_LOOT", "You receive loot: |cffffffff|Hitem:99999::::|h[Some New Herb]|h|r.")
-MONEY = MONEY + 40000; core:Fire("PLAYER_MONEY")
-core:Fire("MERCHANT_SHOW"); MONEY = MONEY + 500000; core:Fire("PLAYER_MONEY"); core:Fire("MERCHANT_CLOSED")
-core:Fire("PLAYER_DEAD"); SlashCmdList.GOLDORACLE("ganked")
-NOW = NOW + 3600
-SlashCmdList.GOLDORACLE("farm stop")
-print("\nafter my session:"); SlashCmdList.GOLDORACLE("best")
-local v = ns.FarmValue(ns.FarmByKey.herb_felwood)
-print("felwood measured hours", v.measuredHours, "deaths/h", v.deathsPerHour, "new herb rate", ns.FarmModel(ns.FarmByKey.herb_felwood).yields[99999])
-CLASS="ROGUE"; print("\nas rogue:"); SlashCmdList.GOLDORACLE("best")
-SlashCmdList.GOLDORACLE("farms")
 print("\nMARKET"); print(ns.SellLine(8846)); local mi = ns.MarketInfo(8846); print("neutral", mi.neutralMin)
 -- LEDGER: buy 20 Gromsblood, craft, loot, sell
 MAIL = { {subject="Auction won: Gromsblood", money=0, days=29.9, inv="buyer", name="Gromsblood", buyout=20*6000, count=20} }
@@ -240,21 +222,8 @@ for _, u in ipairs(ns.Undercuts()) do print("undercut", u.aid, ns.Money(u.mine),
 print("calls:", table.concat(CALLS, ", "))
 for _, r in ipairs(ns.BagSellList()) do print("bag", r.id, r.count, ns.Money(r.total), r.advice.vendor and "vendor" or ns.Money(r.advice.price)) end
 for _, r in ipairs(ns.Resets()) do print("reset", r.id, r.units, ns.Money(r.cost), ns.Money(r.profit), r.days) end
-print("\nPLANNER")
 core:Fire("PLAYER_MONEY")
 ns.db.chars["Alt"] = { gold = 1500000, bags = { [13468] = 3 }, bank = {} }
-ns.db.goal = { kind = "gold", amount = 1000 * 10000, hours = 2, maxRisk = 2, deadline = NOW + 7 * 86400, days = 7 }
-for _, l in ipairs(ns.PlanLines(ns.MakePlan())) do print((l:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""))) end
-print("--")
-ns.db.goal = { kind = "item", id = 13468, qty = 20, hours = 1, maxRisk = 1 }
-for _, l in ipairs(ns.PlanLines(ns.MakePlan())) do print((l:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""))) end
-print("--")
-ns.db.goal = { kind = "kit", kit = ns.ParseKit("Flask of the Titans x1, Major Healing Potion x4, 13444 x2"), nights = 2, hours = 2, maxRisk = 3 }
-for _, l in ipairs(ns.PlanLines(ns.MakePlan())) do print((l:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""))) end
-print(ns.GoalProgressLine())
-ns.db.goal = { kind = "gold", amount = 100 * 10000, hours = 2, maxRisk = 2 }
-print(ns.GoalProgressLine())
-ns.TogglePlanner()
 -- exercise every window and the tooltip with mock frames
 ns.ToggleMain(); ns.RefreshUI(); ns.ToggleLedger(); ns.RefreshLedgerUI()
 local tt = { AddLine = function(_, s) print("TT", (tostring(s):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""))) end }
@@ -262,9 +231,9 @@ local cb; TooltipDataProcessor.AddTooltipPostCall = function(_, f) cb = f end; n
 print(ns.FormatForecast(ns.Predict(8846), true):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""))
 print("\nHELP")
 SlashCmdList.GOLDORACLE("")
-SlashCmdList.GOLDORACLE("show"); SlashCmdList.GOLDORACLE("farms"); SlashCmdList.GOLDORACLE("operations"); SlashCmdList.GOLDORACLE("plan"); SlashCmdList.GOLDORACLE("ledger")
+SlashCmdList.GOLDORACLE("show"); SlashCmdList.GOLDORACLE("operations"); SlashCmdList.GOLDORACLE("ledger")
 SlashCmdList.GOLDORACLE("minimap off"); SlashCmdList.GOLDORACLE("bogus")
-ns.RefreshUI(); ns.RefreshFarmUI(); ns.RefreshOperationsUI(); ns.RefreshLedgerUI(); ns.RefreshPlanner()
+ns.RefreshUI(); ns.RefreshOperationsUI(); ns.RefreshLedgerUI()
 print("panes:", ns.CountKeys(ns.panes))
 SlashCmdList.GOLDORACLE("ops"); SlashCmdList.GOLDORACLE("tricks")
 
@@ -395,8 +364,6 @@ do -- the game re-fires this event while item details load; nothing may re-read 
   C_AuctionHouse.GetReplicateItemInfo = orig
   print("full scan re-fire check: ok")
 end
--- farms list: sort + click + scroll
-ns.ShowPane("farms"); ns.RefreshFarmUI()
 ns.ShowPane("operations"); ns.RefreshOperationsUI()
 ns.ShowPane("tools")
 SlashCmdList.GOLDORACLE("module crafting on"); ns.ShowPane("tools"); ns.RefreshToolsUI()
@@ -470,7 +437,6 @@ do
   if saveM then ns.market = saveM end
   print("market listed counts check: ok")
 end
-print("farms data version", ns.FarmsDataVersion, "farms", #ns.Farms)
 -- saved data from the broken ledger is cleaned on load
 do
   local db = { ledger = { events = { {type="bought", name="X", qty=0, cost=500, t=1}, {type="sold", name="Y", qty=2, net=10, t=1} },
@@ -619,7 +585,7 @@ do
   assert(#printed > before and printed[before + 1]:find("test failure", 1, true), "error not printed")
   print("addons list + error report check: ok")
 end
--- crafting cost floor: a flask far below its material cost is not forecast to stay there
+-- Material cost is a small influence even far below break-even.
 do
   local now = ns.Now()
   local function setPrice(id, p) ns.db.prices[id] = { { now - 60, p } }; ns.ForgetPrediction(id) end
@@ -629,10 +595,10 @@ do
   local want = math.floor((20 * 5000 + 6 * 3000 + 400000) / 0.95 + 0.5)
   assert(fl == want, "floor " .. tostring(fl) .. " want " .. want)
   local p = ns.Predict(13510, 7)
-  assert(p.target >= math.floor(fl * 0.85 + 0.5), "forecast below the floor: " .. p.target)
+  assert(p.contrib.floor <= 0.03 and p.target < fl * 0.85, "material cost forced a price jump")
   local found
   for _, r in ipairs(p.reasons) do if r.kind == "floor" then found = r.text end end
-  assert(found and found:find("crafters stop making it", 1, true), "no floor reason")
+  assert(found and found:find("below material cost", 1, true), "no floor reason")
   -- a flask already above its floor is left alone
   setPrice(13510, 900000)
   local q = ns.Predict(13510, 7)
@@ -1166,6 +1132,30 @@ do
   assert(ns.ItemName(99001) == "Glimmering Test Shard", "name kept")
   ns.GotName(99002, "")
   assert(ns.ItemName(99002) == nil, "a blank name isn't kept")
+  -- Direct lookup must not expand into a substring search when names arrive.
+  ns.market = { all = {}, items = {}, allTs = now, generated = now }
+  local names = {"Heavy Leather", "Heavy Leather Ball", "Craftsman's Writ: Heavy Leather Ball",
+    "Pattern: Heavy Leather Ball", "Heavy Leather Ammo Pouch"}
+  for i=1,5 do ns.market.all[99100+i] = { 324, 100, 6-i } end
+  ns.GotName(99101, names[1])
+  ns.MarketFind(99101)
+  for i=2,5 do
+    ns.GotName(99100+i, names[i])
+    ns.RefreshMarketUI(true)
+    assert(#ns.MarketListItems()==1 and ns.MarketListItems()[1].itemID==99101)
+    assert(ns.MarketSelected()==99101)
+  end
+  ns.MarketSearch("heavy leather")
+  assert(#ns.MarketListItems()==5, "typing still searches all names")
+  ns.MarketFind(99102)
+  assert(#ns.MarketListItems()==1 and ns.MarketSelected()==99102)
+  ns.MarketFind(99106)
+  assert(#ns.MarketListItems()==0 and ns.MarketSelected()==99106, "unlisted item")
+  ns.GotName(99106, "Heavy Leather")
+  ns.RefreshMarketUI(true)
+  assert(#ns.MarketListItems()==0, "same name, different item")
+  ns.MarketSearch("")
+  assert(#ns.MarketListItems()==5)
   ns.ToggleMarket()
   ns.market = keepMarket
   print("market tab check: ok")
@@ -1186,7 +1176,13 @@ do
   local p = ns.Predict(id, 7)
   ns.ShowChart(p)
   assert(ns.ChartShown() == id, "chart window open")
+  local focus, raised = ns.FocusWindow, 0
+  ns.FocusWindow = function(f) raised = raised + 1; focus(f) end
   ns.UpdateChart(ns.Predict(id, 3))
+  assert(raised == 0, "passive chart refresh stole focus")
+  ns.ShowChart(p)
+  assert(raised == 1, "explicit chart open should raise it once")
+  ns.FocusWindow = focus
   print("past prices + chart window check: ok")
 end
 -- details panel resize: fewer list rows = taller details; remembered; kept in range
@@ -1396,4 +1392,131 @@ do
   ns.ForgetPrediction(id)
   assert(not ns.Predict(id, 7).contrib.buyout)
   print("hourly fill and buy-out forecast: ok")
+  local quest = "Archmage Xylem no longer offers the quest Artisan's Writ: Potion of Demonslaying."
+  for _, signal in ipairs(ns.ParseAnnouncement(quest, "Hotfixes", t)) do
+    assert(signal.id ~= 13446, "quest applied to Major Healing Potion")
+  end
+  assert(#ns.ParseNotes("Raid flasks now require 28 materials instead of 42.", "Hotfixes", t) > 0)
+  ns.db.signals = {{id=id, viaCat=true, line=quest, kind="avail", dir=1, mag=.2, conf=.5, t=t, reason="quest"}}
+  ns.ForgetPrediction(id)
+  assert(not ns.Predict(id, 1).contrib.avail)
+  ns.atNeutral = false
+  ns.RecordPrice(id, 900, nil, 12, true)
+  assert(ns.CurrentPrice(id) == 201, "full scan spike")
+  ns.RecordPrice(id, 40, nil, 18)
+  assert(ns.CurrentPrice(id) == 40 and h[#h][3] == 18, "direct search must be kept")
+  ns.market.allTs = t - 7200
+  ns.RecordPrice(id, 20, nil, 12, true)
+  assert(ns.CurrentPrice(id) == 20, "stale quote blocked genuine change")
+  local f = {qty=50, s7=50, stockRatio=.5, salesRatio=1.5}
+  ns.market.items[id].f = f
+  assert(ns.SupplySignal(id) > 0)
+  f.stockRatio, f.salesRatio = 1.5, .5
+  assert(ns.SupplySignal(id) < 0)
+  f.m = {method1="trend", h1=.1, bt1=12, hit1=.8, method7="flat", h7=0}
+  ns.db.gradesShort = {}
+  ns.ClearCache()
+  local before = ns.Predict(id, 1)
+  assert(before.contrib.stat > .1 and not ns.Predict(id,7).contrib.stat)
+  for i=1,10 do ns.db.gradesShort[i]={id=id,h=1,dirHit=false} end
+  ns.ClearCache()
+  assert(ns.Predict(id, 1).confidence < before.confidence)
+  print("adaptive forecast, scan, category, confidence and supply checks: ok")
+end
+
+-- v0.30 trading regressions: one physical click per action, no live AH.
+do
+  ns.db.ledger = { events={}, stock={}, mailSeen={} }
+  ns.ClearCache()
+  local original = UnitName
+  UnitName = function() return "Kirtinos" end
+  local sale={subject="Auction successful: Gromsblood",money=95000,days=29.5,inv="seller",name="Gromsblood",buyout=100000,cut=5000,count=10}
+  ns.LedgerAcquire("Gromsblood","bought",15,60000)
+  ns.LedgerAcquire("Gromsblood","bought",10,60000)
+  MAIL={sale,sale}
+  ns.ScanMail(); ns.ScanMail()
+  local r = ns.LedgerReport(7,"Kirtinos")
+  assert(r.income==190000 and r.realized==100000 and r.cashFlow==190000)
+  assert(ns.TradeStock().Gromsblood.cost==30000)
+  UnitName = function() return "Huntoid" end
+  MAIL={sale}
+  ns.ScanMail(); ns.ScanMail()
+  assert(ns.LedgerReport(7,"Huntoid").realized==0 and ns.LedgerReport(7,"Huntoid").income==95000)
+  assert(not ns.TradeStock().Gromsblood)
+  UnitName = function() return "Kirtinos" end
+  assert(ns.TradeOverview().invested == 30000)
+  ns.buy={id=8846,stage="quoting",qty=2,total=1000}
+  ns.OnPriceQuote(501,1001)
+  assert(ns.buy.stage=="none","one copper above the quote was accepted")
+  ns.ClearDeals()
+  ns.market={items={[8846]={f={s7=2,sp=100000,qty=100}}},generated=ns.Now()}
+  local oldPredict,oldVendor,oldDE=ns.Predict,ns.VendorPrice,ns.DisenchantEV
+  ns.Predict=function() return {pct=0} end
+  ns.VendorPrice=function() return nil end
+  ns.DisenchantEV=function() return nil end
+  local o=ns.OpsOpts()
+  o.spendCap,o.goldShare,o.minProfit,o.snipePct=20000000,0,10000,.3
+  local ladder={{p=40000,q=100},{p=100000,q=50}}
+  assert(not ns.EvaluateDeal(8846,ladder),"94 cheaper units would still be for sale")
+  ladder[1].q=5
+  assert(ns.EvaluateDeal(8846,ladder))
+  assert(ns.SortDeals(false)[1].warning:find("wall"))
+  o.spendCap=80000
+  assert(not ns.EvaluateDeal(8846,ladder),"partial purchase with a spend cap")
+  ns.Predict,ns.VendorPrice,ns.DisenchantEV=oldPredict,oldVendor,oldDE
+  ns.ShowPane("today"); ns.TodayView("invest"); ns.TodayView("alerts")
+  assert(not ns.FarmStart and not ns.MakePlan)
+  UnitName=original
+  print("v0.30 mail, character, FIFO, quote and resale checks: ok")
+end
+
+-- Confidence uses only saved forecasts, grouped by horizon and stable vs moving.
+do
+  local id, t = 987654, ns.Now()
+  local f = { s7=50, m={method1="trend", h1=.15, bt1=30, hit1=.8} }
+  ns.market.items[id] = { f=f }
+  ns.db.prices[id] = {{t,10000}}
+  ns.db.gradesShort = {}
+  local function score()
+    ns.ClearCache()
+    return ns.Predict(id,1)
+  end
+  local base = score()
+  local function lower() assert(score().confidence < base.confidence) end
+  assert(math.abs(base.confidenceInfo.raw-base.confidence)<1e-8)
+  ns.db.prices[id][1][1] = t-25*3600
+  lower()
+  ns.db.prices[id][1][1] = t
+  f.s7=0; lower()
+  f.s7=nil; lower()
+  f.s7=50; f.m.bt1=1; lower()
+  f.m.bt1=30
+  local raw=base.confidenceInfo.raw
+  local log=ns.db.gradesShort
+  log[1]={h=3,pct=.1,raw=raw,dirHit=false}
+  log[2]={h=1,pct=0,raw=raw,dirHit=false}
+  log[3]={h=1,pct=.1,dirHit=false}
+  assert(score().confidenceInfo.n==0)
+  for i=1,60 do log[i+3]={h=1,pct=.1,raw=raw,dirHit=false} end
+  lower()
+  for i=1,60 do log[i+3].dirHit=true end
+  local p=score()
+  assert(p.confidence>base.confidence and p.confidence<=1 and p.confidenceInfo.n==60)
+  local lines={}
+  ns.ConfidenceTip(p,{AddLine=function(_,s) lines[#lines+1]=s end})
+  assert(table.concat(lines," "):find("60/60"))
+  ns.db.watch,ns.db.signals,ns.db.predLog,ns.db.grades,ns.db.gradesShort={[id]=true},{},{},{},{}
+  ns.ClearCache()
+  assert(ns.LogPredictions()==1)
+  local e=ns.db.predLog[1]
+  assert(e.raw1 and e.raw3 and e.raw7 and e.shown1 and e.shown3 and e.shown7)
+  for _,h in ipairs({1,3,7}) do table.insert(ns.db.prices[id],{t+h*86400,11000}) end
+  NOW=t+7*86400
+  assert(ns.GradePredictions()==1)
+  for _,g in ipairs({ns.db.gradesShort[1],ns.db.gradesShort[2],ns.db.grades[1]}) do
+    assert(g.raw==e["raw"..(g.h or 7)] and g.shown==e["shown"..(g.h or 7)])
+  end
+  assert(#ns.db.gradesShort==2 and #ns.db.grades==1)
+  assert(table.concat(ns.AccuracyLines()," "):find("confidence shown"))
+  print("v0.30.1 calibration, quality, tooltip and saved outcomes: ok")
 end

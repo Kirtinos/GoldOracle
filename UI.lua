@@ -242,6 +242,7 @@ local function buildMain()
     end,
     onSelect = function(it) showDetail(it.data) end,  -- a click shows the details; the small chart opens the big one
     onShift = function(it) showDetail(it.data); ns.ShowChart(it.data) end,
+    tip = function(it, tip) ns.ConfidenceTip(it.data, tip) end,
     shiftHint = "Shift-click: price chart",
     menu = function(it) return itemMenu(it.data) end,
   })
@@ -359,14 +360,38 @@ linkTag = function(links, url, label)
   return string.format(" %s|Hgoldoracle:link:%d|h[source]|h|r", lc, #links)
 end
 
+-- Shared by the Forecast rows and the chart.
+function ns.ConfidenceTip(p, tip)
+  local d = p and p.confidenceInfo
+  if not d then return end
+  local function line(s) tip:AddLine(s, 0.88, 0.9, 1, true) end
+  local function pct(n) return string.format("%.0f%%", 100 * n) end
+  if not d.age then line("Confidence unavailable. Run a price check first."); return end
+  tip:AddLine(string.format("%d-day direction confidence   %s", p.horizon, pct(p.confidence)), 1, 0.81, 0.36)
+  line("Grades rising, falling or stable (under 4% change).")
+  line(string.format("Item record: %s. Model: %s.",
+    d.recent > 0 and (d.correct .. "/" .. d.recent .. " correct") or "no grades yet",
+    d.tests > 0 and (pct(d.hit) .. " over " .. d.tests .. " tests") or "no tests yet"))
+  line("Adjusted track record " .. pct(d.track) .. "   /   Signal factor " .. pct(d.signal))
+  local function factor(label, value)
+    line(label .. (value < 1 and ("   (-" .. pct(1 - value) .. ")") or "   (no reduction)"))
+  end
+  factor("Sample size: " .. (d.tests + d.recent) .. " results", d.sample)
+  factor(string.format("Price age: %.1f hours", d.age), d.fresh)
+  factor(d.sales and string.format("%.1f sold %s", d.sales, d.daily and "per day" or "in 24h") or "Sales unknown", d.liquid)
+  line("Before calibration " .. pct(d.raw) .. "   /   Final " .. pct(p.confidence))
+  line(d.n > 0 and string.format("Same score band: %d/%d directions right.", d.hits, d.n) or "No graded forecasts in this score band yet.")
+  if d.n < 20 then line("Early estimate. Limited calibration history.") end
+end
+
 function ns.FormatForecast(p, withReasons, links)
   local C = ns.C
   local col = COLORS()[p.label] or ""
   local price = p.cur and string.format("%s -> %s", ns.Money(p.cur), ns.Money(p.target)) or "no price yet"
   local range = p.low and string.format(" (%s - %s)", ns.Money(p.low), ns.Money(p.high)) or ""
   local sig = sigTag(p.signal)
-  local line = string.format("%s %s%s %+.0f%%|r  %s  %s%s%s  (confidence %d%%)|r",
-    sig, col, p.label, p.pct * 100, p.name, C.muted, price, range, math.floor(p.confidence * 100 + 0.5))
+  local line = string.format("%s %s%s %+.0f%%|r  %s  %s%s%s  (confidence %s)|r",
+    sig, col, p.label, p.pct * 100, p.name, C.muted, price, range, p.cur and (math.floor(p.confidence * 100 + 0.5) .. "%") or "unavailable")
   if withReasons then
     if p.signal ~= "HOLD" and p.signalWhy then line = line .. "\n" .. sig .. " " .. C.text .. p.signalWhy .. "|r" end
     local m = p.model
@@ -503,7 +528,7 @@ function ns.RefreshUI()
             and string.format("%s%s|r %s", (posts[p.id][1].kind == "announce") and C.accent2 or C.accent,
               date("%d %b", posts[p.id][1].t), C.muted .. (posts[p.id][1].reason or "") .. "|r")
             or (p.low and (C.muted .. ns.Money(p.low) .. " – " .. ns.Money(p.high) .. "|r") or ""),
-          conf = { bar = p.confidence or 0, color = "muted", color2 = "text" },
+          conf = p.cur and { bar = p.confidence or 0, color = "muted", color2 = "text" } or "-",
         },
       }
     end

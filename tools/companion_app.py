@@ -3,7 +3,7 @@ GoldOracle Companion: the hourly update (news, past prices, auction data) in a s
 instead of a console. Built into GoldOracleCompanion.exe by .github/workflows/build-companion.yml;
 also runs as a plain script: python companion_app.py
 
-Put the exe in the addon's tools folder (next to fetch_auctions.py) and run it. Settings stay in
+Keep the exe outside the addon folder and run it. Settings stay in
 %LOCALAPPDATA%\\GoldOracle\\config.ini, exactly as with run_companion.bat.
 
 Shared mode (friends): without a config.ini, nothing to set up. The app finds the WoW folder and
@@ -58,6 +58,24 @@ class _QueueWriter:
 
 
 def run_steps(q, again=False):
+    batch = {}
+    common._pending.batch = batch
+    try:
+        ok = _generate(q, again)
+        if ok:
+            folders = {os.path.dirname(path) for path in batch}
+            if len(folders) != 1:
+                raise ValueError("Expected one addon folder for this refresh")
+            common.install_data(folders.pop(), {os.path.basename(k): v for k, v in batch.items()})
+    except Exception as exc:
+        ok = False
+        q.put(("log", f"Refresh failed: {exc}"))
+    finally:
+        del common._pending.batch
+    q.put(("done", ok))
+
+
+def _generate(q, again):
     """News, past prices, auction data: what run_companion.bat runs, one after another."""
     import fetch_auctions
     import fetch_news
@@ -84,7 +102,7 @@ def run_steps(q, again=False):
         finally:
             sys.argv = saved
             writer.flush()
-    q.put(("done", ok))
+    return ok
 
 
 # Updates ------------------------------------------------------------------------------------
@@ -108,16 +126,58 @@ def check_updates(q, addon_dir, up=updater):
 # Shared mode -------------------------------------------------------------------------------
 def shared_mode():
     """No config.ini: a friend's PC. Prices come ready-made from the shared release."""
-    return not os.path.exists(common.CONFIG) and not os.path.exists(common.LEGACY_CONFIG)
+    return not os.path.exists(common.CONFIG) and (common.FROZEN or not os.path.exists(common.LEGACY_CONFIG))
 
 
 def _is_addon_dir(p):
     return bool(p) and os.path.isfile(os.path.join(p, "GoldOracle.toc"))
 
 
+def install_target(path):
+    """Accept the WoW root, Forever client, Interface, AddOns or GoldOracle."""
+    from pathlib import Path
+    if not path:
+        return None
+    p = Path(path).absolute()
+    for root in (p / "_forever_", p, *list(p.parents)[:3]):
+        if root.name.lower() != "_forever_":
+            continue
+        dest = root / "Interface" / "AddOns" / "GoldOracle"
+        if p not in (root.parent, root, *dest.parents[:2], dest):
+            continue
+        if dest.parent.is_dir() or any((root / n).is_file() for n in ("Wow.exe", "WowForever.exe")):
+            return str(dest)
+    return None
+
+
+def install_shared(addon_dir, data, fetch):
+    """Stage price data and code together so failures leave no half-install."""
+    import tempfile
+    from pathlib import Path
+    dest = Path(addon_dir)
+    if install_target(dest) != str(dest) or dest.exists():
+        raise ValueError("Choose WoW Forever. An existing incomplete GoldOracle folder must be moved aside first.")
+    common.validate_data(data)
+    if not re.search(rb"\b(?:allTs|generated)\s*=\s*[1-9]", data["MarketData.lua"]):
+        raise ValueError("No price snapshot available yet. Try again later.")
+    payload = updater.bundled_addon()
+    if not payload:
+        import json
+        assets = json.loads(fetch(updater.RELEASE_API))["assets"]
+        payload = fetch(next(a["browser_download_url"] for a in assets if a["name"] == "GoldOracle.zip"))
+    version, files = updater.addon_files(payload)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".goldoracle-") as tmp:
+        stage = Path(tmp) / "GoldOracle"
+        stage.mkdir()
+        common.install_batch(stage, {**files, **data})
+        stage.rename(dest)
+    return ".".join(map(str, version))
+
+
 def find_addon_dir():
     """The GoldOracle addon folder: saved choice, next to this program, or the usual WoW places."""
-    cp = configparser.ConfigParser()
+    cp = configparser.ConfigParser(interpolation=None)
     cp.read(SHARED_INI, encoding="utf-8")
     saved = cp.get("shared", "addon_dir", fallback="").strip()
     if _is_addon_dir(saved):
@@ -126,17 +186,20 @@ def find_addon_dir():
     if _is_addon_dir(near):
         return near
     tail = os.path.join("World of Warcraft", "_forever_", "Interface", "AddOns", "GoldOracle")
+    candidates = []
     for drive in "CDEFGH":
         for mid in ("", "Program Files (x86)", "Program Files", "Games", "Blizzard"):
             p = os.path.join(f"{drive}:\\", mid, tail)
             if _is_addon_dir(p):
                 return p
-    return None
+            if install_target(p):
+                candidates.append(p)
+    return candidates[0] if len(candidates) == 1 else None
 
 
 def save_addon_dir(path):
     common.ensure_data_dir()
-    cp = configparser.ConfigParser()
+    cp = configparser.ConfigParser(interpolation=None)
     cp["shared"] = {"addon_dir": path}
     with open(SHARED_INI, "w", encoding="utf-8") as fh:
         cp.write(fh)
@@ -145,11 +208,13 @@ def save_addon_dir(path):
 DATA_API = "https://api.github.com/repos/Kirtinos/GoldOracle/releases/tags/data"
 
 
-def shared_stamp(fetch):
+def shared_stamp(fetch, checks=None):
     """When the shared files were last published (one small request), or None."""
     try:
         import json as _json
         data = _json.loads(fetch(DATA_API))
+        if checks is not None:
+            checks["manifest"] = any(a.get("name") == "prices.sha256" for a in data.get("assets", []))
         return max((a.get("updated_at", "") for a in data.get("assets", [])), default="") or None
     except Exception:
         return None
@@ -161,35 +226,44 @@ def run_shared(q, addon_dir, url=SHARED_URL, fetch=None):
     fetch = fetch or (lambda u: urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": APP}), timeout=60).read())
     ok = True
     q.put(("step", "Shared data"))
-    stamp = shared_stamp(fetch)
-    cp = configparser.ConfigParser()
+    checks = {}
+    stamp = shared_stamp(fetch, checks)
+    cp = configparser.ConfigParser(interpolation=None)
     cp.read(SHARED_INI, encoding="utf-8")
     have = cp.get("shared", "stamp", fallback="")
-    if stamp and stamp == have and all(os.path.exists(os.path.join(addon_dir, n)) for n in SHARED_FILES):
+    fresh_install = not _is_addon_dir(addon_dir)
+    if (not fresh_install and stamp and stamp == have and market_status(addon_dir)[0]
+            and all(os.path.isfile(os.path.join(addon_dir, n)) for n in SHARED_FILES)):
         q.put(("log", "Shared data: nothing new since the last download"))
         q.put(("done", True))
         return
-    for name in SHARED_FILES:
-        try:
-            data = fetch(url + name)
-            if name == "MarketData.lua" and b"GoldOracle_Market" not in data[:400]:
-                raise ValueError("not a market data file")
-            tmp = os.path.join(addon_dir, name + ".tmp")
-            with open(tmp, "wb") as fh:
-                fh.write(data)
-            os.replace(tmp, os.path.join(addon_dir, name))
-            q.put(("log", f"{name}: {len(data) // 1024} KB"))
-        except Exception as e:
-            ok = False
-            q.put(("log", f"{name} failed: {e}"))
-    if ok and stamp:
+    try:
+        files = {name: fetch(url + name) for name in SHARED_FILES}
+        if stamp and shared_stamp(fetch) != stamp:
+            raise ValueError("Data release changed during download. Will retry next refresh.")
+        if checks.get("manifest"):
+            import hashlib
+            expected = dict(line.split()[::-1] for line in fetch(url + "prices.sha256").decode().splitlines())
+            if any(hashlib.sha256(data).hexdigest() != expected.get(name) for name, data in files.items()):
+                raise ValueError("Mixed or incomplete data release. Keeping the last complete set.")
+        if fresh_install:
+            version = install_shared(addon_dir, files, fetch)
+            q.put(("addon", version))
+        else:
+            common.install_data(addon_dir, files)
+        q.put(("log", "Installed prices, news and history together."))
+    except Exception as e:
+        ok = False
+        q.put(("log", f"Shared data refresh failed: {e}"))
+    if ok and (stamp or fresh_install):
         try:
             common.ensure_data_dir()
-            cp = configparser.ConfigParser()
+            cp = configparser.ConfigParser(interpolation=None)
             cp.read(SHARED_INI, encoding="utf-8")
             if not cp.has_section("shared"):
                 cp.add_section("shared")
-            cp.set("shared", "stamp", stamp)
+            cp.set("shared", "addon_dir", str(addon_dir))
+            cp.set("shared", "stamp", stamp or "")
             with open(SHARED_INI, "w", encoding="utf-8") as fh:
                 cp.write(fh)
         except OSError:
@@ -204,7 +278,7 @@ def run_shared(q, addon_dir, url=SHARED_URL, fetch=None):
 
 # Reading the current state --------------------------------------------------------------
 def read_config():
-    cp = configparser.ConfigParser()
+    cp = configparser.ConfigParser(interpolation=None)
     try:
         cp.read(common.CONFIG, encoding="utf-8")
     except configparser.Error:
@@ -221,10 +295,33 @@ def market_status(addon_dir):
             text = fh.read()
     except OSError:
         return None, 0
-    m = re.search(r"generated = (\d+)", text)
+    m = re.search(r"allTs = (\d+)", text) or re.search(r"generated = (\d+)", text)
     items = len(re.findall(r"^    \[\d+\] = \{", text, re.M))
     gen = int(m.group(1)) if m else None
     return (gen if gen else None), items
+
+
+
+def cloud_status(fetch=updater._fetch):
+    """Diagnose a stale public feed without reading local credentials."""
+    import json
+    from datetime import datetime
+    url = "https://api.github.com/repos/Kirtinos/GoldOracle/actions/workflows/collect.yml/runs?status=completed&per_page=1"
+    try:
+        run = json.loads(fetch(url))["workflow_runs"][0]
+        if run["conclusion"] != "success":
+            return "Cloud collection failed or stopped. Check Actions > Collect auction prices."
+        if time.time() - datetime.fromisoformat(run["updated_at"].replace("Z", "+00:00")).timestamp() > 7200:
+            return "Cloud collection has not completed in two hours. Check the timer."
+        jobs = json.loads(fetch(run["jobs_url"]))["jobs"]
+        steps = {s["name"]: s["conclusion"] for job in jobs for s in job["steps"]}
+        if steps.get("Collect") == "success" and steps.get("Upload the snapshot") == "skipped":
+            return "Collector ran successfully. No new Blizzard snapshot on that run."
+        if steps.get("Publish the shared data files") == "success":
+            return "Cloud data published. Check the selected WoW folder and local refresh log."
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        pass
+    return "Could not verify cloud status. Check the update log and network."
 
 
 def ago(t):
@@ -258,19 +355,25 @@ def set_startup(on):
 
 # The window -----------------------------------------------------------------------------------
 class App:
-    def __init__(self, root, demo=False):
+    def __init__(self, root, demo=False, test_setup=False):
         self.root, self.demo = root, demo
         self.q = queue.Queue()
         self.running = False
         self.next_run = time.time() + (3600 if demo else 2)     # first update right after opening
         self.last_ok, self.last_run = None, None
-        self.shared = shared_mode() and not demo
-        self.addon_dir = find_addon_dir() if self.shared else None
+        self.shared = test_setup or (not demo and shared_mode())
+        self.addon_dir = find_addon_dir() if self.shared and not test_setup else None
+        self.installing = self.shared and not _is_addon_dir(self.addon_dir)
+        self.restart = False
         root.title(APP)
         root.configure(bg=BG)
         root.geometry("820x600+10+10" if demo else "820x600")
         root.minsize(700, 480)
         self._build()
+        if self.installing:
+            self.write("WoW Forever   /   EU Horde   /   Shared prices and news. No keys required.", "good")
+            self.write("Install to " + self.addon_dir if self.addon_dir else "Choose your World of Warcraft folder to get started.")
+            self.b_now.configure(text="Install GoldOracle" if self.addon_dir else "Choose WoW folder")
         self._tick()
         self._drain()
         if demo:
@@ -346,7 +449,7 @@ class App:
         self.log.tag_config("good", foreground=GOOD)
         self.log.configure(state="disabled")
 
-        foot = tk.Label(r, text="Leave this open (minimised is fine) while you play. In game: /reload after an update.",
+        foot = tk.Label(r, text="Keep open for prices. Restart WoW after installing. Use /reload for price refreshes.",
                         bg=BG, fg=MUTED, font=(FONT, 9))
         foot.pack(anchor="w", padx=18, pady=(0, 10))
         self.refresh_cards()
@@ -370,8 +473,7 @@ class App:
         if self.running:
             return
         if self.shared and not self.addon_dir:
-            self.write("GoldOracle's folder wasn't found. Click 'WoW folder…' and pick the World of Warcraft folder.", "bad")
-            self.next_run = time.time() + INTERVAL_MIN * 60
+            self.choose_folder()
             return
         self.running = True
         self.b_now.configure(text="Updating…", state="disabled")
@@ -379,11 +481,21 @@ class App:
         addon_dir = self.addon_dir if self.shared else read_config().get("addon_dir")
 
         def work():
-            check_updates(self.q, addon_dir)
+            if not self.installing:
+                check_updates(self.q, addon_dir)
             if self.shared:
-                run_shared(self.q, self.addon_dir)
+                try:
+                    run_shared(self.q, addon_dir)
+                except Exception as exc:
+                    self.q.put(("log", f"Shared refresh failed: {exc}"))
+                    self.q.put(("done", False))
+                if not _is_addon_dir(addon_dir):
+                    return
             else:
                 run_steps(self.q, again)
+            stamp, _ = market_status(addon_dir)
+            if (not stamp or time.time() - stamp > 21600) and (self.shared or read_config().get("cloud")):
+                self.q.put(("log", cloud_status()))
         threading.Thread(target=work, daemon=True).start()
 
     def update_app(self):
@@ -401,21 +513,24 @@ class App:
         threading.Thread(target=go, daemon=True).start()
 
     def choose_folder(self):
-        p = filedialog.askdirectory(title="Pick your World of Warcraft folder (or the GoldOracle addon folder)")
+        if self.running:
+            return
+        p = filedialog.askdirectory(title="Choose World of Warcraft or its _forever_ folder")
         if not p:
             return
-        p = os.path.normpath(p)
-        for cand in (p, os.path.join(p, "_forever_", "Interface", "AddOns", "GoldOracle"),
-                     os.path.join(p, "Interface", "AddOns", "GoldOracle"), os.path.join(p, "AddOns", "GoldOracle"),
-                     os.path.join(p, "GoldOracle")):
-            if _is_addon_dir(cand):
-                self.addon_dir = cand
-                save_addon_dir(cand)
-                self.write("Using " + cand, "good")
-                self.refresh_cards()
-                self.update_now()
-                return
-        self.write("No GoldOracle addon in that folder. Install the addon first, then pick the WoW folder.", "bad")
+        target = install_target(p)
+        if not target:
+            self.write("Could not find WoW Forever there. Select the folder containing _forever_.", "bad")
+            return
+        self.addon_dir = target
+        self.installing = not _is_addon_dir(target)
+        self.write("Install to " + target if self.installing else "Using " + target, "good")
+        self.refresh_cards()
+        if self.installing:
+            self.b_now.configure(text="Install GoldOracle")
+        else:
+            save_addon_dir(target)
+            self.update_now()
 
     def open_settings(self):
         common.ensure_data_dir()
@@ -440,12 +555,12 @@ class App:
 
     # state
     def refresh_cards(self):
-        cfg = read_config()
-        if self.shared:
-            cfg = {"addon_dir": self.addon_dir, "cloud": True}
+        cfg = {"addon_dir": self.addon_dir, "cloud": True} if self.shared or self.demo else read_config()
         gen, items = market_status(cfg["addon_dir"]) if not self.demo else (time.time() - 12 * 60, 221)
         self.v_market.configure(text=f"{items} items" if gen else "none yet")
-        self.s_market.configure(text=f"written {ago(gen)}" if gen else "press Update now")
+        stale = gen and time.time() - gen > 6 * 3600
+        self.s_market.configure(text=(("Stale " if stale else "Scan ") + ago(gen)) if gen else "press Update now",
+                                fg=BAD if stale else TEXT)
         if self.shared:
             self.v_mode.configure(text="Shared")
             self.s_mode.configure(text="ready-made, no keys needed" if self.addon_dir else "pick your WoW folder")
@@ -467,12 +582,18 @@ class App:
             self.s_next.configure(text="updating…")
             self.status.configure(text="Updating")
             self.dot.configure(fg=GOLD)
+        elif self.installing:
+            self.v_next.configure(text="Setup")
+            self.s_next.configure(text="EU Horde / Forever")
+            self.status.configure(text="Ready to install" if self.addon_dir else "Choose WoW folder")
+            self.dot.configure(fg=GOLD)
         else:
             m = max(0, int(left // 60))
             self.v_next.configure(text=f"in {m} min" if m >= 1 else "in <1 min")
             self.s_next.configure(text=f"every {INTERVAL_MIN} minutes")
-            self.status.configure(text="Running")
-            self.dot.configure(fg=GOOD)
+            failed = self.last_run and not self.last_ok
+            self.status.configure(text="Refresh failed" if failed else "Running")
+            self.dot.configure(fg=BAD if failed else GOOD)
             if left <= 0 and not self.demo:
                 self.update_now()
         self.root.after(1000, self._tick)
@@ -487,7 +608,8 @@ class App:
                 elif kind == "step":
                     self.write(val, "step")
                 elif kind == "addon":
-                    self.write(f"GoldOracle addon updated to v{val}: /reload in game to use it.", "good")
+                    self.restart = True
+                    self.write(f"GoldOracle addon updated to v{val}. Restart WoW to load all files.", "good")
                 elif kind == "app":
                     if not self.app_url:
                         self.app_url = val
@@ -497,8 +619,12 @@ class App:
                     self.running = False
                     self.last_ok, self.last_run = val, time.time()
                     self.next_run = time.time() + INTERVAL_MIN * 60
-                    self.b_now.configure(text="Update now", state="normal")
-                    self.write("Update finished. In game: /reload" if val else "Update finished with problems (see above).",
+                    if val:
+                        self.installing = False
+                    self.b_now.configure(text="Retry installation" if self.installing else "Update now", state="normal")
+                    message = "Start or restart WoW, then type /go." if self.restart else "Update finished. In game: /reload"
+                    self.restart = False
+                    self.write(message if val else "Update finished with problems (see above).",
                                "good" if val else "bad")
                     self.refresh_cards()
         except queue.Empty:
@@ -530,6 +656,16 @@ def main():
             root.iconbitmap(icon)
     except tk.TclError:
         pass
+    if "--test-setup" in sys.argv:
+        # Windows build smoke test. Never start the refresh worker or read user settings.
+        root.withdraw()
+        window = App(root, test_setup=True)
+        assert window.installing and window.b_now.cget("text") == "Choose WoW folder"
+        _, files = updater.addon_files(updater.bundled_addon())
+        assert "Core.lua" in files and not updater.KEEP.intersection(files)
+        root.update_idletasks()
+        root.destroy()
+        return
     App(root, demo="--demo" in sys.argv)
     if "--minimized" in sys.argv:
         root.iconify()

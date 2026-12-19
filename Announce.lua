@@ -39,16 +39,13 @@ ns.Topics = {
 
 local ITEM_CATS -- built lazily: category -> list of item ids
 
--- Zones come from the farm data, so a zone named in a post links to what is farmed there.
 local zoneItems
 local function buildZones()
   zoneItems = {}
-  for _, f in ipairs(ns.Farms or {}) do
-    if f.zone then
-      local z = lower(f.zone)
-      zoneItems[z] = zoneItems[z] or { label = f.zone, ids = {} }
-      for id in pairs(f.yields or {}) do zoneItems[z].ids[id] = true end
-    end
+  for label, items in pairs(ns.ZoneSupply) do
+    local ids = {}
+    for _, id in ipairs(items) do ids[id] = true end
+    zoneItems[lower(label)] = { label = label, ids = ids }
   end
 end
 

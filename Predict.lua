@@ -20,8 +20,8 @@ local function gathered(id)
   if ns.Recipes and ns.Recipes[id] then return false end        -- known crafted-only (Cured Rugged Hide)
   local info = ns.Items and ns.Items[id]
   if info and GATHERED[info.cat] then return true end
-  for _, f in ipairs(ns.Farms or {}) do
-    if f.yields and f.yields[id] then return true end
+  for _, ids in pairs(ns.ZoneSupply) do
+    for _, source in ipairs(ids) do if source == id then return true end end
   end
   return false
 end
@@ -69,6 +69,9 @@ function ns.ItemName(id)
 end
 
 local function sameItem(s, id, lname)
+  -- Recheck previously saved category matches without changing the saved posts.
+  if s.viaCat and s.line and not (ns.CategoryMention(s.line, "potion")
+      or ns.CategoryMention(s.line, "flask") or ns.CategoryMention(s.line, "elixir")) then return false end
   if s.id then return s.id == id end
   return lname and s.name and string.lower(s.name) == lname
 end
@@ -151,6 +154,81 @@ local function ownSigma(h, days)
   return math.min(0.4, math.sqrt(var / (#logs - 1)) * math.sqrt(days))
 end
 
+-- Map a score to past direction outcomes for the same horizon and type of call.
+-- Grade the original score, never a score recomputed after seeing the outcome.
+local function band(score) return min(10, floor(score * 10) + 1) end
+local function reliability(H, stable)
+  local bins, items = {}, {}
+  for i = 1, 10 do bins[i] = { n = 0, hits = 0 } end
+  local log = H == 7 and ns.db.grades or ns.db.gradesShort
+  for i = #(log or {}), 1, -1 do
+    local g = log[i]
+    if (g.h or 7) == H and g.dirHit ~= nil then
+      if g.id then
+        local r = items[g.id] or { n = 0, hits = 0 }
+        items[g.id] = r
+        if r.n < 20 then
+          r.n = r.n + 1
+          if g.dirHit then r.hits = r.hits + 1 end
+        end
+      end
+      if g.raw and g.pct and (abs(g.pct) < 0.04) == stable then
+        local b = bins[band(g.raw)]
+        b.n = b.n + 1
+        if g.dirHit then b.hits = b.hits + 1 end
+      end
+    end
+  end
+  -- Shrink sparse rates towards the bin centre with 20 prior observations.
+  -- Pool adjacent reversals so worse data cannot produce higher confidence.
+  local blocks = {}
+  for i, b in ipairs(bins) do
+    local a = { first = i, last = i, sum = b.hits + 20 * (i - 0.5) / 10, weight = b.n + 20 }
+    while #blocks > 0 do
+      local prev = blocks[#blocks]
+      if prev.sum / prev.weight <= a.sum / a.weight then break end
+      a.first, a.sum, a.weight = prev.first, prev.sum + a.sum, prev.weight + a.weight
+      blocks[#blocks] = nil
+    end
+    blocks[#blocks + 1] = a
+  end
+  for _, a in ipairs(blocks) do
+    for i = a.first, a.last do bins[i].rate = a.sum / a.weight end
+  end
+  return { bins = bins, items = items }
+end
+
+local function confidenceFor(id, H, total, strength, agree, model, method, stamp, now)
+  local stable = abs(total) < 0.04
+  local history = ns.Cached("reliability:" .. H .. tostring(stable), 60, reliability, H, stable)
+  local r = history.items[id] or { n = 0, hits = 0 }
+  local tests = method and model["bt" .. H] or 0
+  local hit = method and model["hit" .. H] or 0
+  local prior = (4 + tests * hit) / (8 + tests)
+  local track = (prior * 6 + r.hits) / (6 + r.n)
+  local sample = 0.7 + 0.3 * min(1, (tests + r.n) / 20)
+  local age = stamp and max(0, (now - stamp) / 3600)
+  local fresh = not age and 0 or age <= 2 and 1 or age <= 6 and 0.9 or age <= 24 and 0.7 or 0.4
+  local e = ns.market and ns.market.items and ns.market.items[id]
+  local f = e and e.f or {}
+  local sales = f.s7 or f.s24
+  local liquid = not sales and 0.85 or sales < 1 and 0.55 or sales < 5 and 0.75 or sales < 20 and 0.9 or 1
+  -- A steady forecast can be right even without a strong directional signal.
+  local signal = stable and (1 - 0.35 * strength) or (0.65 + 0.35 * strength) * (0.5 + 0.5 * agree)
+  local raw = max(0, min(1, track * signal * sample * fresh * liquid))
+  local bins = history.bins
+  local pos = raw * 10 + 0.5
+  local i = floor(pos)
+  local left = i == 0 and 0 or bins[i].rate
+  local right = i == 10 and 1 or bins[i+1].rate
+  local t = i == 0 and raw * 20 or i == 10 and (raw - 0.95) * 20 or pos - i
+  local score = max(0, min(1, left + (right - left) * t))
+  local b = bins[band(raw)]
+  return score, { raw = raw, n = b.n, hits = b.hits, tests = tests, hit = hit,
+    recent = r.n, correct = r.hits, track = track, signal = signal, sample = sample,
+    age = age, fresh = fresh, sales = sales, daily = f.s7 ~= nil, liquid = liquid }
+end
+
 local function predict(id, horizon)
   local H = horizon or (ns.db.opts and ns.db.opts.horizon) or 7
   local rs = RULE_SCALE[H] or 1
@@ -171,7 +249,7 @@ local function predict(id, horizon)
     reasons[#reasons + 1] = { v = v, text = text, kind = kind, url = url }
   end
 
-  local cur = ns.CurrentPrice(id)
+  local cur, stamp = ns.CurrentPrice(id)
 
   -- 1. Hotfix / news / in-game change signals for this item.
   -- Notes and in-game detection often report the same change, so per kind the
@@ -289,20 +367,24 @@ local function predict(id, horizon)
     end
   end
 
-  -- 4. Statistical model from the companion (trend + weekly pattern, backtested).
+  -- 4. The companion selects a method separately for each item and horizon.
   --    When it exists it replaces the simple momentum rule.
   local hk = "h" .. H
+  local method = model and model["method" .. H]
+  local methods = { trend = "recent trend", median = "return toward the recent median",
+    weekly = "weekly pattern", flat = "steady price" }
   if model and model[hk] then
-    local trust = model.skill and max(0.2, min(1, model.skill + 0.3)) or 0.5
+    local skill = model[method and ("skill" .. H) or "skill"]
+    local trust = method and 1 or (skill and max(0.2, min(1, skill + 0.3)) or 0.5)
     local v = (math.exp(model[hk]) - 1) * trust
-    local bt = model.skill and string.format(" (backtest: %s%.0f%% vs no change)", model.skill >= 0 and "better by " or "worse by ", abs(model.skill) * 100) or ""
+    local bt = skill and string.format(" (backtest: %s%.0f%% vs no change)", skill >= 0 and "better by " or "worse by ", abs(skill) * 100) or ""
     -- After a post that names the item, its old prices no longer say where it's heading:
     -- the model would pull it back towards the old average. Mostly ignore that pull.
     if newsDir and v * newsDir < 0 then
       v = v * 0.15
       bt = bt .. " (mostly set aside: a post changed its price level)"
     end
-    add(v, "statistical model: trend and weekly pattern" .. bt, "stat")
+    add(v, "statistical model: " .. (methods[method] or "trend and weekly pattern") .. bt, "stat")
   else
     local h = db.prices[id]
     if h and #h >= 3 then
@@ -323,7 +405,7 @@ local function predict(id, horizon)
 
   -- 6. Events (incl. the weekly raid reset unless the model already knows the weekly pattern)
   if ns.EventEffect then
-    local v, names = ns.EventEffect(id, H, model and model.amp ~= nil)
+    local v, names = ns.EventEffect(id, H, method == "weekly" or (not method and model and model.amp ~= nil))
     if v ~= 0 then add(v, "event: " .. table.concat(names, ", "), "event") end
   end
 
@@ -341,6 +423,13 @@ local function predict(id, horizon)
     if v then add(v * rs, why, "supply") end
   end
 
+  -- Cheap stock can persist. Cost is a small, learnable influence only.
+  local fl = ns.CraftFloor(id)
+  if fl and cur and cur > 0 and cur < fl * FLOOR_SLACK then
+    add(min(0.03, (fl * FLOOR_SLACK / cur - 1) * 0.1) * rs,
+        "below material cost, so fewer crafters may restock", "floor")
+  end
+  local signed = total
   total = max(-0.6, min(0.6, total))
   local target = cur and floor(cur * (1 + total) + 0.5) or nil
 
@@ -352,29 +441,13 @@ local function predict(id, horizon)
     high = floor(target * math.exp(Z70 * sigma) + 0.5)
   end
 
-  -- Crafting cost floor: crafters stop making an item that sells for less than its
-  -- materials, so the price rarely stays far below that. The forecast is not allowed
-  -- under 85% of break-even (some crafters farm their own materials). The Black Market
-  -- ceiling below still wins if the two meet.
-  local fl, flWhy = ns.CraftFloor(id)
-  if fl and cur and target then
-    local soft = floor(fl * FLOOR_SLACK + 0.5)
-    if target < soft then
-      local newTotal = soft / cur - 1
-      reasons[#reasons + 1] = { v = newTotal - total, kind = "floor",
-        text = string.format("crafters stop making it below ~%s (%s)", ns.Money(fl), flWhy) }
-      total, target = newTotal, soft
-      if low and low < soft then low = floor(soft * 0.95 + 0.5) end
-      if high and high < target then high = target end
-    end
-  end
-
   -- Black Market vendor ceiling
   local cap = ns.Ceiling(id)
   if cap and cur then
     local capNow = (db.opts and db.opts.bartering) and floor(cap * 0.9) or cap
     if cur > capNow * 0.95 then
       reasons[#reasons + 1] = { v = -0.05, text = "near the Black Market vendor's price ceiling" }
+      signed, evidence = signed - 0.05, evidence + 0.05
       total = min(total, -0.05)
       target = floor(cur * (1 + total) + 0.5)
     end
@@ -385,19 +458,13 @@ local function predict(id, horizon)
   local label = "STABLE"
   if total >= 0.04 then label = "RISING" elseif total <= -0.04 then label = "FALLING" end
 
-  -- Confidence, the same scale for 1, 3 and 7 days: how strong the reasons are for that
-  -- length of forecast (1-day effects are smaller by design), whether they point the same
-  -- way, and how often this item's model has been right in its backtest.
-  local signed = 0
-  for _, r in ipairs(reasons) do signed = signed + r.v end
-  local strength = min(1, (evidence / (RULE_SCALE[H] or 1)) * 3)
-  local agree = evidence > 0 and abs(signed) / evidence or 0
-  local track = (model and model.hit) and (0.6 + 0.4 * model.hit) or 0.85
-  local confidence = max(0, min(1, strength * (0.5 + 0.5 * agree) * track))
+  local strength = min(1, evidence / rs * 3)
+  local agree = evidence > 0 and min(1, abs(signed) / evidence) or 0
+  local confidence, info = confidenceFor(id, H, total, strength, agree, model, method, stamp, now)
   table.sort(reasons, function(a, b) return abs(a.v) > abs(b.v) end)
   local p = {
     id = id, name = name or ("item " .. id), pct = total, label = label, horizon = H,
-    confidence = confidence, cur = cur, target = target, low = low, high = high, sigma = sigma,
+    confidence = confidence, confidenceInfo = info, cur = cur, target = target, low = low, high = high, sigma = sigma,
     reasons = reasons, contrib = contrib, model = model,
   }
   p.signal, p.signalWhy = ns.Signal(p)
@@ -457,9 +524,12 @@ function ns.CheckSignalFlips()
     for _, src in ipairs({ c.bags or {}, c.bank or {} }) do for id in pairs(src) do owned[id] = true end end
   end
   local flips = {}
+  db.flipAlerts = db.flipAlerts or {}
   for _, p in ipairs(ns.ForecastAll(7)) do
     local prev = db.lastSignal[p.id]
-    if p.cur and prev and prev ~= p.signal and p.signal ~= "HOLD" and (db.watch[p.id] or owned[p.id]) then
+    if p.cur and prev and prev ~= p.signal and p.signal ~= "HOLD" and (db.watch[p.id] or owned[p.id])
+        and ns.Now() - (db.flipAlerts[p.id] or 0) >= 1800 then
+      db.flipAlerts[p.id] = ns.Now()
       flips[#flips + 1] = string.format("%s: %s -> %s (%s)", p.name, prev, p.signal, p.signalWhy)
     end
     if p.cur then db.lastSignal[p.id] = p.signal end
@@ -470,6 +540,7 @@ end
 
 function ns.Money(c)
   if not c then return "?" end
+  if c < 0 then return "-" .. ns.Money(-c) end
   c = floor(c + 0.5)
   local g, s, cc = floor(c / 10000), floor(c / 100) % 100, c % 100
   if g > 0 then return string.format("%dg %02ds", g, s) end

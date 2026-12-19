@@ -29,7 +29,7 @@ import fetch_news         # noqa: E402
 import history_import     # noqa: E402
 
 TOP_SELLERS = 400          # beyond the tracked items, keep history for this many top sellers
-ALL_SOLD_HOURS = 26        # every item's sales are kept this long (for "Last 24h")
+ALL_SOLD_HOURS = 50        # two full days for changes in sales pace
 
 
 def keep_set(snap, interest):

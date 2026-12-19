@@ -201,10 +201,7 @@ def write_news(addon_dir, posts):
         lines.append(f"    text = {lua_string(p['text'])},")
         lines.append("  },")
     lines.append("} }")
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
-    os.replace(tmp, path)
+    common.publish_data(path, lines)
     with open(os.path.join(common.ensure_data_dir(), "news.json"), "w", encoding="utf-8") as f:
         json.dump(ordered, f)
     return added, len(ordered)

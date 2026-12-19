@@ -1,0 +1,20 @@
+name: Test GoldOracle
+on:
+  workflow_call:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Lua host dependencies
+        run: sudo apt-get update && sudo apt-get install -y gcc liblua5.4-0
+      - name: Addon and companion regression tests
+        run: sh tests/run_tests.sh

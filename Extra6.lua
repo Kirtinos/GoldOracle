@@ -119,8 +119,8 @@ local function got(id, n)
   n = real(n)
   ns.db.mnames = ns.db.mnames or {}
   if not n then return end
+  if ns.db.mnames[id] ~= n then namesVersion = namesVersion + 1 end
   if not ns.db.mnames[id] and not nameOf(id) then
-    namesVersion = namesVersion + 1
     if leftCount and leftCount > 0 then leftCount = leftCount - 1 end
   end
   ns.db.mnames[id] = n
@@ -192,7 +192,7 @@ end)
 
 -- The tab ----------------------------------------------------------------------------
 local list, detail, chart, dayChart, search, sortSeg
-local selected
+local selected, exactID
 local sortKey = "sold"
 local btn = {}
 
@@ -205,11 +205,32 @@ local COLS = {
   { key = "days", label = "History", w = 90, justify = "RIGHT" }, { key = "mine", label = "", w = 80 },
 }
 
-local lower = {}            -- id -> lower-case name, for searching
+local function marketRow(it, m, c)
+  local tracked = ns.db.watch[it.id]          -- only what you chose to track
+  return { key = it.id, itemID = it.id, title = it.name, cols = {
+    name = it.name or (c.muted .. "item " .. it.id .. " (loading name…)|r"),
+    price = it.price and ns.Money(it.price) or (c.muted .. "-|r"),
+    listed = it.listed and count(it.listed) or (c.muted .. "-|r"),
+    sold = it.sold and (it.sold > 0 and (c.good .. count(it.sold) .. "|r") or (c.muted .. "0|r")) or (c.muted .. "-|r"),
+    days = (m.wide and m.wide[it.id]) and (c.muted .. "30 days|r") or (c.muted .. "today|r"),
+    mine = tracked and (c.accent .. "tracked|r") or "",
+  } }
+end
+
 local sorted = { key = nil, items = nil }
 local function rows()
   local m, c = ns.market or {}, ns.C
   local all = m.all or {}
+  -- Direct lookups stay on the clicked item through delayed name loads, timers
+  -- and sort changes. Never use its display text as a substring filter.
+  if exactID then
+    local id = exactID
+    local a = all[id]
+    if not a and not (m.wide and m.wide[id]) then return {}, 0 end
+    a = a or {}
+    local it = { id = id, name = nameOf(id), price = a[1], listed = a[2], sold = a[3] }
+    return { marketRow(it, m, c) }, 1
+  end
   local q = search and search:GetText() or ""
   q = q:lower():gsub("^%s+", ""):gsub("%s+$", "")
   -- names only change the order when sorting or searching by name; prices only change with
@@ -221,9 +242,7 @@ local function rows()
   for _, id in ipairs(ns.MarketIds()) do
     local name = nameOf(id)
     if not name and q ~= "" then name = knownName(id) end        -- searching: try the game's cache too
-    local ln = name and lower[id]
-    if name and not ln then ln = name:lower(); lower[id] = ln end
-    if q == "" or (ln and ln:find(q, 1, true)) then
+    if q == "" or (name and name:lower():find(q, 1, true)) then
       local a = all[id] or {}
       items[#items + 1] = { id = id, name = name, price = a[1], listed = a[2], sold = a[3] }
     end
@@ -247,15 +266,7 @@ local function rows()
     local it = items[i]
     it.name = it.name or nameOf(it.id)
     if not it.name then it.name = knownName(it.id); if not it.name then ns.AskName(it.id) end end   -- shown: ask now
-    local tracked = ns.db.watch[it.id]          -- only what you chose to track
-    out[i] = { key = it.id, itemID = it.id, title = it.name, cols = {
-      name = it.name or (c.muted .. "item " .. it.id .. " (loading name…)|r"),
-      price = it.price and ns.Money(it.price) or (c.muted .. "-|r"),
-      listed = it.listed and count(it.listed) or (c.muted .. "-|r"),
-      sold = it.sold and (it.sold > 0 and (c.good .. count(it.sold) .. "|r") or (c.muted .. "0|r")) or (c.muted .. "-|r"),
-      days = (m.wide and m.wide[it.id]) and (c.muted .. "30 days|r") or (c.muted .. "today|r"),
-      mine = tracked and (c.accent .. "tracked|r") or "",
-    } }
+    out[i] = marketRow(it, m, c)
   end
   return out
   end
@@ -320,6 +331,13 @@ end
 
 function ns.RefreshMarketUI(quiet)
   if not win or not win:IsShown() then return end
+  if exactID then
+    local name = nameOf(exactID)
+    if name and search:GetText() ~= name then
+      search:SetText(name)
+      quiet = false
+    end
+  end
   local items, total = rows()
   local m = ns.market
   if not m or not (m.all or m.wide) then
@@ -337,6 +355,7 @@ function ns.RefreshMarketUI(quiet)
     local age = (ns.Now() - m.allTs) / 3600
     parts[#parts + 1] = { dot = age > 3 and "warn" or "good", text = string.format("prices %s ago", age < 1 and (floor(age * 60) .. " min") or (floor(age) .. " h")) }
   end
+  if exactID then parts[#parts+1] = { dot = "accent", text = "Exact item" } end
   win.footer:Set(parts, (m and m.wideUmbral) and "Older prices: Data by Umbral Market" or "Shift-click: big chart")
   if not quiet then
     if selected then
@@ -357,7 +376,8 @@ local function build()
   search:HookScript("OnEditFocusGained", function() ph:Hide() end)
   search:HookScript("OnEditFocusLost", function(self) ph:SetShown(self:GetText() == "") end)
   local gen = 0
-  search:SetScript("OnTextChanged", function(self)        -- once typing pauses
+  search:SetScript("OnTextChanged", function(self, userInput)
+    if userInput then exactID = nil; list.offset = 0 end
     ph:SetShown(self:GetText() == "" and not self:HasFocus())
     gen = gen + 1
     local g = gen
@@ -426,7 +446,13 @@ function ns.ToggleMarket()
 end
 
 -- for tests and previews
-function ns.MarketSearch(text) if search then search:SetText(text or ""); ns.RefreshMarketUI(true) end end
+function ns.MarketSearch(text)
+  if not search then return end
+  exactID, list.offset = nil, 0
+  search:SetText(text or "")
+  ns.RefreshMarketUI(true)
+end
+function ns.MarketListItems() return list and list.items or {} end
 function ns.MarketSelect(i)
   if not list then return end
   selected = list.items[i]; list.selected = selected and selected.key; list:Refresh(); showDetail()
@@ -441,7 +467,8 @@ function ns.MarketFind(id)
   if not win then return end
   local name = nameOf(id) or knownName(id)
   if not name then ns.AskName(id) end
-  search:SetText(name or "")
+  exactID, list.offset = id, 0
+  search:SetText(name or ("item " .. id))
   ns.RefreshMarketUI(true)
   local pick
   for i, it in ipairs(list.items) do if it.itemID == id then pick = i; break end end

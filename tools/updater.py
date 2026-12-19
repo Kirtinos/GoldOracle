@@ -59,33 +59,92 @@ def update_addon(addon_dir, log=print, fetch=_fetch):
     """Install a newer addon from the release. Returns the new version text, or None."""
     if not addon_dir or not os.path.isfile(os.path.join(addon_dir, "GoldOracle.toc")):
         return None
+    current = installed_version(addon_dir)
+    bundled = bundled_addon()
+    if bundled:
+        version, files = addon_files(bundled)
+        if version > current:
+            return install_version(addon_dir, version, files, log)
     url = release(fetch).get("GoldOracle.zip")
     if not url:
         return None
-    z = zipfile.ZipFile(io.BytesIO(fetch(url)))
+    version, files = addon_files(fetch(url))
+    if version > current:
+        return install_version(addon_dir, version, files, log)
+
+
+def addon_files(payload):
+    z = zipfile.ZipFile(io.BytesIO(payload))
     names = z.namelist()
     root = "GoldOracle/" if any(n.startswith("GoldOracle/") for n in names) else ""
     core = root + "Core.lua"
     if core not in names:
-        return None
+        raise ValueError("Missing Core.lua")
     new = version_of(z.read(core).decode("utf-8", "replace"))
-    if new <= installed_version(addon_dir):
-        return None
-    n = 0
+    if new == (0,):
+        raise ValueError("Missing addon version")
+    from pathlib import PureWindowsPath
+    files, seen = {}, set()
     for name in names:
-        rel = name[len(root):]
-        if not rel or name.endswith("/") or rel in KEEP or rel.startswith(("tools/", "tests/", ".github/")):
+        if not name.startswith(root) or name.endswith("/"):
             continue
-        dest = os.path.join(addon_dir, *rel.split("/"))
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        tmp = dest + ".tmp"
-        with open(tmp, "wb") as fh:
-            fh.write(z.read(name))
-        os.replace(tmp, dest)                     # each file swapped only once it's complete
-        n += 1
+        rel = name[len(root):]
+        key = rel.casefold()
+        if PureWindowsPath(rel).anchor or any(x in ("", ".", "..") or x.endswith((" ", ".")) for x in rel.split("/")) or chr(92) in rel or ":" in rel:
+            raise ValueError("Unexpected addon path")
+        if key in seen:
+            raise ValueError("Duplicate addon file")
+        seen.add(key)
+        if key in {k.casefold() for k in KEEP} or key.startswith(("tools/", "tests/", ".github/")):
+            continue
+        files[rel] = z.read(name)
+    for toc in ("GoldOracle.toc", "GoldOracle_Forever.toc"):
+        if toc not in files:
+            raise ValueError(f"Missing {toc}")
+        manifest = files[toc].decode("utf-8-sig")
+        if "## Version: " + ".".join(map(str, new)) not in manifest.splitlines():
+            raise ValueError("Mismatched addon versions")
+        for line in manifest.splitlines():
+            target = line.strip()
+            if target.endswith(".lua") and target not in KEEP and not files.get(target):
+                raise ValueError(f"Missing addon file {target}")
+    files["Core.lua"] = files.pop("Core.lua")  # version marker last
+    return new, files
+
+
+def install_version(addon_dir, new, files, log):
+    import common
+    common.install_batch(addon_dir, files)
+    n = len(files)
     text = ".".join(str(x) for x in new)
-    log(f"Addon updated to v{text} ({n} files). In game: /reload")
+    log(f"Addon updated to v{text} ({n} files). Restart WoW to load all files.")
     return text
+
+
+
+def build_bundle(source, dest):
+    """Bundle only the game files. Never package personal settings, history or prices."""
+    from pathlib import Path
+    root = Path(source)
+    names = {"Bindings.xml", "GoldOracle.toc", "GoldOracle_Forever.toc"}
+    for toc in ("GoldOracle.toc", "GoldOracle_Forever.toc"):
+        for line in (root / toc).read_text(encoding="utf-8-sig").splitlines():
+            name = line.strip()
+            if re.fullmatch(r"[A-Za-z0-9_]+[.]lua", name) and name not in KEEP:
+                names.add(name)
+    names.update("media/" + p.name for p in (root / "media").glob("*.tga"))
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in sorted(names):
+            z.write(root / name, "GoldOracle/" + name)
+
+
+def bundled_addon():
+    import common
+    path = os.path.join(common.BUNDLE, "starter.zip")
+    if os.path.isfile(path):
+        with open(path, "rb") as fh:
+            return fh.read()
+    return None
 
 
 def app_update_url(fetch=_fetch):

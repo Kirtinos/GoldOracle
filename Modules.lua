@@ -8,7 +8,7 @@ ns.Modules = {
   { key = "cooldowns",  name = "Cooldowns across alts",
     desc = "Transmutes, Mooncloth and other cooldowns on every character, with alerts." },
   { key = "alerts",     name = "Price alerts",
-    desc = "Sound and chat alert when an item goes under or over a price you set." },
+    desc = "Price thresholds, inventory jumps, buy-outs, crafting margins and stale data." },
   { key = "disenchant", name = "Disenchant snipes",
     desc = "Adds gear listed below its disenchant value to the Operations snipes." },
   { key = "enchanting", name = "Enchanting services",
@@ -80,7 +80,7 @@ local function themeCard(parent, key, w)
     p.box = ns.Box(p, { radius = 6, fill = c(t.shade[1], 0.75) })
     if i == 1 then local d = ns.Dot(p, 5, c(t.accent), "OVERLAY"); d:SetPoint("LEFT", 6, 0) end
   end
-  local bar = CreateFrame("Frame", nil, f); bar:SetSize(26, 9); bar:SetPoint("BOTTOMRIGHT", -8, 9)
+  local bar = CreateFrame("Frame", nil, f); bar:SetSize(w-16, 3); bar:SetPoint("BOTTOMRIGHT", -8, 3)
   bar.box = ns.Box(bar, { radius = 5, fill = c(t.accent) })
   f.name = ns.Text(f, "GoldOracleFont_Header"); f.name:SetPoint("BOTTOMLEFT", 9, 7)
   f.name:SetText(t.name); f.name:SetTextColor(t.text[1], t.text[2], t.text[3])
@@ -179,7 +179,7 @@ function ns.ToggleModules()
     creditText(); ns.OnTheme(creditText)
     credit:SetScript("OnClick", function() ns.ShowLink("https://umbralmarket.com/forever", "Umbral Market") end)
     local ver = ns.Text(dlg, "GoldOracleFont_Small"); ver:SetPoint("BOTTOMRIGHT", -L, 16)
-    ver:SetText("GoldOracle v" .. (ns.VERSION or "?") .. " · /go for all commands")
+    ver:SetText("GoldOracle v" .. (ns.VERSION or "?") .. " · /go help for commands")
     dlg:Hide()
   end
   dlg:SetScale(ns.db.opts.scale or 1)

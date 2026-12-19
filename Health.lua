@@ -31,8 +31,8 @@ local NEEDS = {
     "C_Item.GetItemIconByID|GetItemIcon", "C_Item.RequestLoadItemDataByID", "C_Item.GetItemCount" } },
   { feature = "Bags, bank and Salt Shaker", fns = {
     "C_Container.GetContainerNumSlots", "C_Container.GetContainerItemInfo", "C_Container.GetItemCooldown" } },
-  { feature = "Your class and professions (farms, planner)", fns = {
-    "UnitClass", "GetProfessions", "GetProfessionInfo", "GetMoney", "GetCurrentRegion" } },
+  { feature = "Character and gold", fns = {
+    "UnitClass", "GetMoney", "GetCurrentRegion" } },
   { feature = "Item tooltips", fns = { "TooltipDataProcessor.AddTooltipPostCall" }, enums = { "TooltipDataType.Item" } },
   { feature = "Windows, timers and hotkeys", fns = {
     "C_Timer.After", "C_Timer.NewTicker", "CreateFont", "SetBinding", "GetBindingKey" } },
@@ -103,10 +103,16 @@ function ns.PrintHealth()
   end
   for _, e in ipairs(r.eventErrors) do ns.Print("  " .. C.bad .. "Event refused|r  " .. e) end
   -- data freshness
-  local m = ns.market and ns.market.generated
+  local m = ns.market and (ns.market.allTs or ns.market.generated)
   local news = GoldOracle_ExternalNews and GoldOracle_ExternalNews.generated
   ns.Print(string.format("  Market data: %s", m and m > 0 and (age(m) .. " old") or (C.muted .. "none (companion not set up or not running)|r")))
   ns.Print(string.format("  Hotfix news: %s", news and news > 0 and (age(news) .. " old") or (C.muted .. "none from the companion (paste notes with /go paste)|r")))
+  if m and ns.Now() - m > 21600 then
+    ns.Print(C.warn .. "  Prices are stale.|r Check the companion refresh log and cloud status.")
+  end
+  if ns.market and ns.market.generated and m and ns.market.generated - m > 7200 then
+    ns.Print("  The companion wrote the file more recently than the auction scan.")
+  end
   ns.Print("  Saved: " .. ns.DataSummary())
   if r.problems == 0 then
     ns.Print(C.good .. "Everything GoldOracle needs is there.|r")

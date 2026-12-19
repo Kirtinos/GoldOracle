@@ -91,3 +91,50 @@ ns.RaidCats = { flask = true, potion = true, elixir = true, elemental = true }
 
 -- Items tracked from the first login. Add more with /go add <item link>.
 ns.DefaultWatch = { 13468, 8846, 13423, 13510, 13512, 13511, 13444, 12363, 12360, 14342, 7068, 7077 }
+
+local G, S = 10000, 100
+
+-- Rough December 2026 prices (copper), used only until you scan the auction house.
+ns.FallbackPrice = {
+  [13468] = 12 * G, [8846] = 70 * S, [13463] = 60 * S, [13466] = 70 * S, [13465] = 90 * S,
+  [13464] = 40 * S, [13467] = 60 * S, [8838] = 25 * S, [8836] = 30 * S, [4625] = 15 * S,
+  [8845] = 40 * S, [10620] = 15 * S, [12363] = 20 * G, [12799] = 1 * G, [12364] = 3 * G,
+  [12800] = 2 * G, [12361] = 1 * G, [7910] = 80 * S, [3858] = 25 * S, [7911] = 60 * S,
+  [11370] = 1 * G, [8170] = 20 * S, [15417] = 69 * S, [8167] = 30 * S, [4304] = 15 * S,
+  [14047] = 7 * S, [14256] = 150 * S, [4338] = 5 * S, [12808] = 50 * S, [12811] = 1 * G,
+  [7068] = 150 * S, [7077] = 2 * G, [7078] = 3 * G, [13422] = 40 * S, [13759] = 15 * S,
+  [13760] = 15 * S, [12803] = 1 * G, [7076] = 1 * G, [14344] = 2 * G, [16204] = 60 * S,
+  [12360] = 34 * G, [12359] = 19 * S, [14342] = 36 * G, [15407] = 31 * G,
+  [13444] = 147 * S, [13446] = 1 * G, [13510] = 34 * G, [13512] = 33 * G, [13511] = 30 * G, [13452] = 2 * G,
+}
+
+-- Extra item names for items not in Items.lua (so the UI can show them).
+local EXTRA = {
+  [4625] = "Firebloom", [8845] = "Ghost Mushroom", [12799] = "Large Opal", [12364] = "Huge Emerald",
+  [12800] = "Azerothian Diamond", [12361] = "Blue Sapphire", [7910] = "Star Ruby", [3858] = "Mithril Ore",
+  [7911] = "Truesilver Ore", [11370] = "Dark Iron Ore", [8167] = "Turtle Scale", [4304] = "Thick Leather",
+  [4338] = "Mageweave Cloth", [12808] = "Essence of Undeath", [13422] = "Stonescale Eel",
+  [13759] = "Raw Nightfin Snapper", [13760] = "Raw Sunscale Salmon", [12803] = "Living Essence",
+  [7076] = "Essence of Earth",
+}
+for id, name in pairs(EXTRA) do if not ns.Items[id] then ns.Items[id] = { name = name, cat = "other" } end end
+
+
+-- Item sources used by hotfix matching.
+ns.ZoneSupply = {
+  ["Azshara"] = {14047, 14256},
+  ["Blackrock Depths"] = {11370},
+  ["Burning Steppes"] = {7068, 7077, 7078, 8838, 13464, 13465, 13468},
+  ["Dire Maul"] = {},
+  ["Eastern Plaguelands"] = {8836, 12808, 13463, 13465, 13466, 13468, 14047},
+  ["Felwood"] = {8846, 13463, 13464, 13465, 13466, 13468, 14047, 14256},
+  ["Feralas"] = {13422},
+  ["Maraudon"] = {},
+  ["Searing Gorge"] = {4625, 7068, 7077, 8838, 8845},
+  ["Silithus"] = {10620, 12363, 12799, 12800},
+  ["Stratholme"] = {12808, 12811, 14047},
+  ["Tanaris"] = {3858, 4304, 7910, 7911, 8167},
+  ["Un'Goro Crater"] = {7076, 8170, 10620, 12361, 12363, 12364, 12799, 12800, 12803, 13463, 13464, 13465, 13468, 15417},
+  ["Winterspring"] = {8170, 10620, 12361, 12363, 12364, 12799, 12800, 13463, 13465, 13467, 13468, 13759, 13760, 14047},
+  ["Zul'Farrak"] = {4338},
+}

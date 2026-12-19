@@ -10,7 +10,7 @@ local FRESH = 15 * 60
 
 ns.depth = {}         -- [itemID] = { t = time, rows = { { p = unit, q = qty, aid = id, mine = bool }, ... } }
 ns.deals = {}         -- current snipe list
-local dealsByKey = {}
+local dealsByKey, hasDeal = {}, {}
 
 -- Settings (changed with /go set ... or the Sniper settings panel)
 function ns.OpsOpts()
@@ -115,6 +115,7 @@ function ns.OperationsBeginScan(label)
 end
 
 local function addDeal(d)
+  hasDeal[d.id] = true
   dealsByKey[d.id .. ":" .. d.kind] = d
 end
 
@@ -139,9 +140,13 @@ function ns.FlipStats()
     local out = {}
     local from = ns.Now() - 60 * 86400
     for _, e in ipairs(ns.db.ledger.events) do
-      if e.type == "sold" and e.strat == "flipped" and e.t >= from then
+      if e.type == "sold" and e.name and e.strat == "flipped" and e.t >= from and (e.char or ""):gsub(" %(.*%)$", "") == ns.CharKey() then
         local s = out[e.name] or { net = 0, cost = 0, n = 0 }
         s.net = s.net + e.net; s.cost = s.cost + (e.cost or 0); s.n = s.n + 1
+        if e.held then
+          s.seconds = (s.seconds or 0) + e.held * e.qty
+          s.units = (s.units or 0) + e.qty
+        end
         out[e.name] = s
       end
     end
@@ -182,7 +187,7 @@ end
 local refreshPending = false
 function ns.OperationsItemDone(id)
   local rows = buf[id]
-  if not rows then return end
+  if not rows then ns.DropDeal(id); return end
   buf[id] = nil
   local got = (#rows > 0) and ns.EvaluateDeal(id, rows) or false
   if ns.scanLabel == "Snipe pass" and ns.SmartNote then ns.SmartNote(id, got) end
@@ -195,7 +200,20 @@ function ns.OperationsItemDone(id)
   end
 end
 
+function ns.MarketRisk(id, ref, unit, wall, perDay)
+  local reset = ns.Buyout(id)
+  if reset and ns.Now() - reset.t < 2 * 86400 then return "Recent buy-out. The higher price may not hold." end
+  if perDay and perDay > 0 and wall >= 3 * perDay then return "Price wall: at least three days of supply ahead." end
+  local mi = ns.MarketInfo(id)
+  if mi and mi.ageHours > 6 then return "Market reference is over six hours old." end
+  if mi and mi.listed and perDay and mi.listed < perDay * 0.1 and ref > unit * 1.5 then
+    return "Thin supply. Check for temporary scarcity."
+  end
+  if mi and mi.market and ref > mi.market * 1.6 then return "Reference far above the current market." end
+end
+
 local function evaluate(id, rows)
+  ns.DropDeal(id)
   local o = ns.OpsOpts()
   local name = bufNames[id] or ns.ItemName(id) or ("item " .. id)
   local cap = ns.SpendCap()
@@ -285,7 +303,26 @@ local function evaluate(id, rows)
       cost, q, maxU = c2, maxQ, top
     end
   end
-  local days = perDay and q / (perDay * 0.5) or nil
+  -- Reprice against the first unit still on sale after both caps.
+  local left, wall = q, 0
+  for _, r in ipairs(rows) do
+    if left < r.q then
+      relist = min(relist, r.p - (o.undercut and 1 or 0))
+      wall = r.q - left
+      break
+    end
+    left = left - r.q
+  end
+  if relist <= maxU then return false end
+  local rate, sold, attempts = ns.MySellThrough(name)
+  local share = 0.5
+  if rate and attempts >= 5 then
+    share = min(share, max(0.05, rate))
+    notes[#notes + 1] = string.format("Your sales: %d of %d units in 30 days", sold, attempts)
+  end
+  local days = perDay and q / (perDay * share) or nil
+  local warning = ns.MarketRisk(id, ref, rows[1].p, wall, perDay)
+
 
   local kind = ns.atNeutral and "blackwater" or "resale"
   local deposit = depositPerUnit(id) * q
@@ -297,17 +334,18 @@ local function evaluate(id, rows)
     ns.Money(ref), refSrc or "normal price", ns.Money(relist))
   if kind == "blackwater" then why = why .. " on your faction house (mail ~1h)" end
   addDeal({ id = id, name = name, kind = kind, maxUnit = maxU, qty = q, cost = cost, profit = profit,
-    relist = relist, roi = profit / max(cost, 1), days = days, t = now, typo = typo, crash = crash,
+    relist = relist, roi = profit / max(cost, 1), days = days, t = now, typo = typo, crash = crash, warning = warning, wall = wall,
     why = why, notes = notes, ladder = rows })
   return true
 end
 
 -- Rank: typos first, then return on gold spent weighted by how fast it resells.
 local function score(d)
-  if d.typo then return 1e9 + d.profit end
+  if d.typo and not d.warning then return 1e9 + d.profit end
   local speed = d.days and 1 / (1 + d.days) or 0.5
   if d.kind == "vendor" then speed = 1 end
   local s = (d.roi or 0) * speed
+  if d.warning then s = s * 0.15 end
   if d.crash then s = s * 0.25 end
   return s
 end
@@ -360,7 +398,9 @@ function ns.OperationsEndScan()
   local top = list[1] and (list[1].id .. ":" .. list[1].kind .. ":" .. floor(list[1].profit / 100)) or nil
   if top and top ~= ns.lastTopDeal then
     local d = list[1]
-    if d.typo and o.typoAlert then
+    if d.warning then
+      ns.Print((d.name or tostring(d.id)) .. " - " .. d.warning)
+    elseif d.typo and o.typoAlert then
       if PlaySound then pcall(PlaySound, (SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959) end
       ns.Alert(string.format("TYPO LISTING: %s at %s (normal %s). Page Up / Buy top deal.", d.name or d.id,
         ns.Money(d.maxUnit), ns.Money(d.relist or 0)))
@@ -371,13 +411,17 @@ function ns.OperationsEndScan()
     end
   end
   ns.lastTopDeal = top
+  if ns.scanLabel and ns.CheckTradeAlerts then ns.CheckTradeAlerts() end
+  if ns.RefreshToday then ns.RefreshToday() end
   ns.scanLabel = nil
   if ns.RefreshOperationsUI then ns.RefreshOperationsUI() end
 end
 
-function ns.ClearDeals() dealsByKey = {}; ns.deals = {} end
+function ns.ClearDeals() dealsByKey, hasDeal = {}, {}; ns.deals = {} end
 
 function ns.DropDeal(id)
+  if not hasDeal[id] then return end
+  hasDeal[id] = nil
   for key, d in pairs(dealsByKey) do if d.id == id then dealsByKey[key] = nil end end
   local keep = {}
   for _, d in ipairs(ns.deals) do if d.id ~= id then keep[#keep + 1] = d end end
@@ -448,12 +492,16 @@ function ns.Resets()
           if not r.mine and r.p < ref * 0.85 then units = units + r.q; cost = cost + r.p * r.q end
         end
         if units > 0 then
-          local revenue = units * ref * 0.95
+          local resale = ref
+          for _, r in ipairs(d.rows) do
+            if not r.mine and r.p >= ref * 0.85 then resale = min(resale, r.p) end
+          end
+          local revenue = units * resale * 0.95
           local days = units / (mi.perDay * 0.5)      -- assume you win half the sales
           local profit = revenue - cost
           if profit >= 5 * G and days <= 4 and cost <= ns.SpendCap() then
             out[#out + 1] = { id = id, units = units, cost = cost, profit = profit, days = days,
-              relist = ref, maxUnit = floor(ref * 0.85) }
+              relist = resale, maxUnit = math.ceil(ref * 0.85) - 1 }
           end
         end
       end

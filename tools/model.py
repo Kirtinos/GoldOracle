@@ -1,32 +1,23 @@
-"""
-GoldOracle forecasting model (standard library only).
-
-Per item it fits a damped Holt-Winters model to the log of the market price in
-6-hour steps, with a weekly season (28 steps) once there are two weeks of data.
-Smoothing parameters are picked by a small grid search on one-step-ahead error.
-A rolling backtest then scores 7-day forecasts against "no change" so the addon
-knows how much to trust the model for that item.
-"""
+"""GoldOracle per-item forecasts and weekly chart profiles."""
+from statistics import median
 import math
 
 STEP = 6 * 3600          # 6-hour buckets
 SEASON = 28              # one week of 6-hour buckets
-HORIZONS = {"h1": 4, "h3": 12, "h7": 28}
 PHI = 0.95               # trend damping: trends fade instead of running forever
 GRID_A = (0.1, 0.25, 0.5, 0.8)
 GRID_B = (0.0, 0.05, 0.15)
 GRID_G = (0.05, 0.15, 0.3)
-Z70 = 1.04               # 70% interval half-width in standard deviations
 
 
-def bucket_series(rows):
-    """rows: [(ts, price)] -> (first_bucket, [log price per 6h bucket]), gaps forward-filled."""
+def bucket_series(rows, step=STEP):
+    """rows: [(ts, price)] -> (first_bucket, [log price per bucket]), gaps forward-filled."""
     if not rows:
         return None, []
     by = {}
     for ts, p in rows:
         if p and p > 0:
-            b = int(ts) // STEP
+            b = int(ts) // step
             by.setdefault(b, []).append(math.log(p))
     if not by:
         return None, []
@@ -64,13 +55,6 @@ def _filter(y, alpha, beta, gamma, seasonal, upto=None):
     return (level, trend, season, n - 1), sse, errs
 
 
-def _forecast(state, h, with_season=True):
-    level, trend, season, last = state
-    damp = sum(PHI ** i for i in range(1, h + 1))
-    s = season[(last + h) % SEASON] if (season and with_season) else 0.0
-    return level + damp * trend + s
-
-
 def fit(y):
     """Best parameters by one-step error. Returns dict or None."""
     n = len(y)
@@ -91,67 +75,101 @@ def fit(y):
     return {"alpha": a, "beta": b, "gamma": g, "seasonal": seasonal, "state": state, "sigma": sigma}
 
 
-def backtest(y, params, horizon=HORIZONS["h7"], every=4):
-    """Rolling-origin 7-day forecasts vs 'no change'. Returns (skill, hit_rate, n)."""
-    seasonal = params["seasonal"]
-    min_origin = 2 * SEASON + 4 if seasonal else 12
-    err_m = err_n = 0.0
-    hits = tests = 0
-    for origin in range(min_origin, len(y) - horizon, every):
-        state, _, _ = _filter(y, params["alpha"], params["beta"], params["gamma"], seasonal, upto=origin)
-        f = _forecast(state, horizon)
-        now, actual = y[origin - 1], y[origin - 1 + horizon]
-        err_m += abs(actual - f)
-        err_n += abs(actual - now)
-        dm, da = f - now, actual - now
-        if (abs(dm) < 0.04 and abs(da) < 0.04) or (dm * da > 0 and abs(da) >= 0.04):
-            hits += 1
-        tests += 1
-    if tests == 0 or err_n == 0:
-        return None, None, 0
-    return 1 - err_m / err_n, hits / tests, tests
+def candidates(y, end, steps, days):
+    """Only observations available at the forecast origin. Log changes."""
+    cur = y[end]
+    recent = y[max(0, end - 3 * steps + 1):end + 1]
+    center = median(recent)
+    drift = (cur - y[end - 2 * steps]) / 2
+    choices = {"flat": 0.0, "median": (center - cur) * 0.5,
+               "trend": drift * min(days, 2) * 0.5}
+    week = 7 * steps
+    if end >= 2 * week and days < 7:
+        # Typical movement over the same weekdays in the previous two weeks.
+        choices["weekly"] = sum(y[end - w + days * steps] - y[end - w]
+                                for w in (week, 2 * week)) / 4
+    return {k: max(-0.2, min(0.2, v)) for k, v in choices.items()}
 
 
-def horizon_errors(y, params, every=2):
-    """How far off the model really was at each horizon, from rolling-origin forecasts on
-    the item's own history: {key: typical log error}. Robust (median-based), so one sudden
-    shock doesn't widen every range. One-step noise scaled by sqrt(h) overstates it a lot:
-    the cheapest listing jitters hour to hour, but that jitter doesn't add up over a week."""
-    seasonal = params["seasonal"]
-    min_origin = 2 * SEASON + 4 if seasonal else 12
-    out = {}
-    for key, h in HORIZONS.items():
-        errs = []
-        for origin in range(min_origin, len(y) - h + 1, every):
-            state, _, _ = _filter(y, params["alpha"], params["beta"], params["gamma"], seasonal, upto=origin)
-            errs.append(abs(y[origin - 1 + h] - _forecast(state, h)))
-        if len(errs) >= 6:
-            errs.sort()
-            med = errs[len(errs) // 2]
-            out[key] = med * 1.4826          # median absolute error -> standard deviation
-    return out
+def evaluate(y, observed, steps, days):
+    """Walk forward. A result becomes usable only once its due date has passed."""
+    gap = days * steps
+    scores, pending, errors, baseline, hits = {}, {}, [], [], []
+    change, winner = 0.0, "flat"
+
+    def direction(x):
+        return 1 if x >= math.log(1.04) else -1 if x <= math.log(0.96) else 0
+
+    # Compare one prediction per day at the same time of day as today's quote.
+    for i in range((len(y) - 1) % steps, len(y), steps):
+        if i not in observed:
+            continue
+        if i in pending:
+            start, options, chosen = pending.pop(i)
+            actual = y[i] - start
+            for name, change in options.items():
+                scores.setdefault(name, []).append((abs(actual - change), abs(actual)))
+            errors.append(abs(actual - chosen))
+            baseline.append(abs(actual))
+            hits.append(direction(actual) == direction(chosen))
+        if i < 3 * steps:
+            continue
+        options = candidates(y, i, steps, days)
+        winner, best = "flat", 0.95
+        for name in options:
+            trials = scores.get(name, [])
+            if name == "flat" or len(trials) < max(8, 2 * days):
+                continue
+            # Require improvement both early and recently. Separate the periods
+            # by the horizon so their price changes do not overlap.
+            split = len(trials) // 2
+            left = trials[:split - (days - 1) // 2]
+            right = trials[split + days // 2:]
+            if any(sum(min(e, .35) for e, _ in part) >= sum(min(n, .35) for _, n in part)
+                   for part in (left, right)):
+                continue
+            err, naive = zip(*trials)
+            # A single large swing should not decide which method wins.
+            ratio = sum(min(e, 0.35) for e in err) / max(1e-9, sum(min(e, 0.35) for e in naive))
+            wins = sum(e < n for e, n in trials)
+            if ratio < best and wins > len(trials) / 2:
+                winner, best = name, ratio
+        change = options[winner] * min(1.0, len(scores.get(winner, [])) / (4 * days + 8))
+        pending[i + gap] = y[i], options, change
+
+    n = len(errors)
+    skill = 1 - sum(errors) / sum(baseline) if sum(baseline) else 0
+    sigma = median(errors) * 1.4826 if n >= 6 else None
+    return change, winner, skill, sum(hits) / n if n else 0, n, sigma
 
 
-def model_item(rows):
-    """rows: [(ts, market price)] for one item and house. Returns a dict for export, or None."""
-    first, y = bucket_series(rows)
-    if len(y) < 12:
+def model_item(rows, daily=False):
+    """Use one resolution per fit. Missing intervals never count as outcomes."""
+    steps = 1 if daily else 4
+    step = 86400 // steps
+    rows = [(int(t), p) for t, p in rows if p and p > 0]
+    first, y = bucket_series(rows, step)
+    observed = {t // step - first for t, p in rows}
+    if len(observed) < 12:
         return None
+    out = {}
+    noise = [abs(y[i] - y[i-1]) for i in observed if i and i-1 in observed]
+    for days in (1, 3, 7):
+        change, method, skill, hit, n, sigma = evaluate(y, observed, steps, days)
+        suffix = str(days)
+        out["h"+suffix] = round(change, 4)
+        out["method"+suffix] = method
+        guess = min(0.35, (median(noise) if noise else 0.08) * (days * steps) ** 0.25)
+        out["s"+suffix] = round(min(0.6, max(0.02, guess if sigma is None else sigma)), 4)
+        if n:
+            for key, value in (("skill", round(skill, 3)), ("hit", round(hit, 3)), ("bt", n)):
+                out[key+suffix] = value
+                if days == 7:
+                    out[key] = value
+    # The full-data seasonal fit is descriptive only, never used to score forecasts.
+    if daily or len(observed) < 2 * SEASON + 4:
+        return out
     p = fit(y)
-    if not p:
-        return None
-    out = {}
-    real = horizon_errors(y, p)
-    for key, h in HORIZONS.items():
-        change = _forecast(p["state"], h) - y[-1]            # log change from now
-        out[key] = round(change, 4)
-        # the range: the model's measured error at that horizon; without enough history to
-        # measure it, the one-step error grown more slowly than sqrt(h), and capped
-        guess = min(0.35, p["sigma"] * h ** 0.25)
-        out["s" + key[1:]] = round(min(0.6, max(0.02, real.get(key, guess))), 4)
-    skill, hit, n = backtest(y, p)
-    if skill is not None:
-        out["skill"], out["hit"], out["bt"] = round(skill, 3), round(hit, 3), n
     # Weekly pattern: the 6-hour blocks where the price is usually highest and lowest
     season = p["state"][2]
     if season:

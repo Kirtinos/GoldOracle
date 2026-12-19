@@ -9,12 +9,13 @@ reinstalling the addon never touches it:
   %LOCALAPPDATA%\\GoldOracle\\news.json        hotfix posts already fetched
   %LOCALAPPDATA%\\GoldOracle\\backups\\        daily copies of the addon's saved data
 
-The addon's own saved data (forecast grades, ledger, farm sessions, prices) is kept by
+The addon's own saved data (forecast grades, ledger, prices) is kept by
 WoW in WTF\\Account\\<account>\\SavedVariables\\GoldOracle.lua, which an addon update
 doesn't touch either. The backups here are extra protection in case that file is
 lost or damaged.
 """
 import glob
+import threading
 import os
 import shutil
 import sys
@@ -161,3 +162,72 @@ def addon_prices(addon_dir, configured="", key="prices"):
                 if pts:
                     out.setdefault(item, []).extend(pts)
     return out
+
+# Publish related files together. Keep the originals until every replacement
+# succeeds. A failed rollback leaves its recovery copies on disk.
+def install_batch(folder, files):
+    from pathlib import Path
+    from tempfile import mkdtemp
+    root = Path(folder).resolve()
+    work = Path(mkdtemp(prefix=".goldoracle-", dir=root))
+    replaced = []
+    cleanup = True
+    try:
+        for i, (name, data) in enumerate(files.items()):
+            dest = (root / name).resolve()
+            if root not in dest.parents or dest != root / name:
+                raise ValueError(f"Unexpected destination {name}")
+            (work / f"new{i}").write_bytes(data)
+            if dest.exists():
+                shutil.copy2(dest, work / f"old{i}")
+        for i, name in enumerate(files):
+            dest = root / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(work / f"new{i}", dest)
+            replaced.append((dest, work / f"old{i}"))
+    except Exception:
+        for dest, old in reversed(replaced):
+            try:
+                if old.exists():
+                    os.replace(old, dest)
+                else:
+                    dest.unlink()
+            except OSError:
+                cleanup = False
+        if not cleanup:
+            raise OSError(f"Could not restore every file. Recovery copies are in {work}")
+        raise
+    finally:
+        if cleanup:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+DATA_MARKERS = {"MarketData.lua": b"GoldOracle_Market", "NewsData.lua": b"GoldOracle_ExternalNews",
+                "PastPrices.lua": b"GoldOracle_PastPrices"}
+
+
+def validate_data(files):
+    if set(files) != set(DATA_MARKERS):
+        raise ValueError("Incomplete refresh. Keeping previous data.")
+    for name, data in files.items():
+        data.decode("utf-8")
+        if DATA_MARKERS[name] + b" = {" not in data[:500] or not data.rstrip().endswith(b"}"):
+            raise ValueError(f"Incomplete or invalid {name}")
+
+
+def install_data(folder, files):
+    validate_data(files)
+    install_batch(folder, files)
+
+
+# Command-line scripts publish individually. A companion worker defers all three.
+_pending = threading.local()
+
+
+def publish_data(path, lines):
+    data = ("\n".join(lines) + "\n").encode("utf-8")
+    batch = getattr(_pending, "batch", None)
+    if batch is not None:
+        batch[path] = data
+    else:
+        install_batch(os.path.dirname(path), {os.path.basename(path): data})
