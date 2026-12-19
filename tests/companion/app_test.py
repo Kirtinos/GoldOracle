@@ -156,9 +156,37 @@ with tempfile.TemporaryDirectory() as work:
         assert app.updater.installed_version(target) == version
         assert not (root / "config.ini").exists()
         assert all((target / name).is_file() for name in app.SHARED_FILES)
+        saves = {}
+        for account in ("PlayerOne", "PlayerTwo"):
+            sv = wow / "_forever_" / "WTF" / "Account" / account / "SavedVariables" / "GoldOracle.lua"
+            sv.parent.mkdir(parents=True)
+            saves[sv] = ('GoldOracleDB = { ledger = { owner = "' + account + '" } }').encode()
+            sv.write_bytes(saves[sv])
         original = (target / "Core.lua").read_bytes()
         (target / "MarketData.lua").write_text("GoldOracle_Market = { generated = 0 }")
         app.run_shared(queue.Queue(), str(target), fetch=public)
         assert app.market_status(target)[0] == 1
         assert (target / "Core.lua").read_bytes() == original
+        for sv, data in saves.items():
+            assert sv.read_bytes() == data
+            backups = list((root / "backups" / sv.parents[1].name).glob("*.lua"))
+            assert len(backups) == 1 and backups[0].read_bytes() == data
 print("one-download install, retry and placeholder recovery: ok")
+
+# A left-over config must never opt a new install into the private collector.
+with tempfile.TemporaryDirectory() as work:
+    legacy = pathlib.Path(work) / "old-settings.ini"
+    legacy.write_text("invalid old settings")
+    with patch.object(app.common, "CONFIG", str(legacy)), patch.object(app.common, "LEGACY_CONFIG", str(legacy)):
+        for frozen in (False, True):
+            with patch.object(app.common, "FROZEN", frozen):
+                assert app.shared_mode([]) and app.shared_mode(["--minimized"])
+                assert not app.shared_mode(["--personal", "--minimized"])
+    startup = pathlib.Path(work) / "startup.cmd"
+    with patch.object(app, "startup_file", return_value=str(startup)):
+        app.set_startup(True)
+        assert "--personal" not in startup.read_text()
+        app.set_startup(True, personal=True)
+        assert "--personal --minimized" in startup.read_text()
+    assert legacy.read_text() == "invalid old settings"
+print("old settings and startup mode: ok")

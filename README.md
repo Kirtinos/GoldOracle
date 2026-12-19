@@ -28,8 +28,7 @@ Addons can't use the internet, so there are two ways:
 **A. Paste (no setup):** open the hotfix post on the Blizzard forum, copy the text,
 type `/go paste`, click the box, press Ctrl+V, then click **Analyze**.
 
-**B. Automatic:** `run_companion.bat` (see "Market data setup") fetches the news every
-hour along with the auction data. New posts load when you `/reload` or log in.
+**B. Automatic:** GoldOracleCompanion.exe downloads shared news and prices every 30 minutes. New posts load when you `/reload` or log in.
 The script reads Blizzard's public "Blizzard Tracker" feed of staff posts and keeps
 threads whose titles mention Forever and a hotfix or patch. If Blizzard changes the
 forum layout, use `--file saved_notes.txt` instead.
@@ -79,6 +78,12 @@ An internet connection is required. The shared feed is for the same EU Horde
 auction house. Keep the companion open for 30-minute checks. Use `/reload`
 after price updates. Restart WoW when the addon file list changes.
 **Start with Windows** is optional. The companion remembers the chosen folder.
+Shared downloads contain auction data, news and price history. Each WoW
+account keeps its own ledger, balances, characters and inventory in its local
+SavedVariables. Characters on the same account can use the combined Ledger view.
+Normal launches always use **Shared** mode, even if an old setup left a
+`config.ini` behind. You can leave that file alone. Skip the personal collector
+instructions below unless you run your own data feed.
 
 ## CurseForge
 
@@ -94,18 +99,14 @@ Releasing:
 
 An update from the CurseForge app also replaces `MarketData.lua`, `NewsData.lua` and `PastPrices.lua` with empty ones. The companion writes them again on its next update, usually within the hour; then `/reload`.
 
-## Companion app (v0.19.2)
+## Optional personal collector
 
-`GoldOracleCompanion.exe` does the same as `run_companion.bat`, in a window instead of a console:
+Only use these steps for your own Blizzard or private GitHub feed. Launch
+`GoldOracleCompanion.exe --personal` to use your private settings, or run
+`run_companion.bat --personal` for the console collector. Normal launches of
+either use the public EU Horde feed. Keep the executable outside AddOns.
 
-- **Cards:** market data (items, and how old the file is), next update, last update (worked or not) and where prices come from (GitHub or Blizzard).
-- **Buttons:** Update now, Settings (opens `config.ini`), Data folder, and Past prices again.
-- **Start with Windows:** a tick box; it then starts minimised.
-- **Log:** the same lines the console showed.
-
-Get it from the repository's **Releases → GoldOracle Companion**, and put it in the addon's `tools` folder, next to `fetch_auctions.py`. GitHub builds it from `tools/companion_app.py`. It isn't signed, so Windows may say "Windows protected your PC" the first time: click **More info → Run anyway**. `run_companion.bat` still works if you'd rather not use the exe.
-
-## Market data setup (Windows, about 10 minutes, once)
+### Personal market data setup (Windows)
 This lets the addon use Blizzard's hourly auction data for the Horde house and
 Blackwater instead of only your own scans. It's needed for sell-through numbers.
 
@@ -137,14 +138,14 @@ Horde house and Blackwater.
   community-mapped, not officially documented. Send me what it prints.
 
 **5. Run it**
-Double-click `run_companion.bat` and leave the window open (minimized is fine). Every
+Run `run_companion.bat --personal` and leave the window open (minimized is fine). Every
 hour it fetches hotfix news and auction data. In game, data loads when you log in or
 type `/reload`.
 
 - Sales history builds up over time. Sales per day appear after about 6 hours of data
   and become reliable after a few days.
 - If Windows says "Permission denied" when writing to the AddOns folder, right-click
-  `run_companion.bat` and choose "Run as administrator".
+  the WoW folder and check your write permissions.
 - Settings, market history and backups are all kept in `%LOCALAPPDATA%\GoldOracle`.
   `open_data_folder.bat` opens it.
 
@@ -572,7 +573,7 @@ repositories; this job uses roughly 750-1,500 (about one to two minutes an hour)
    repo = Kirtinos/GoldOracle
    github_token = github_pat_...
    ```
-6. Run `run_companion.bat` as usual. It prints "cloud: N new hourly snapshot(s) from
+6. Run `run_companion.bat --personal`. It prints "cloud: N new hourly snapshot(s) from
    GitHub" and writes MarketData.lua as before.
 
 **Several auction houses with the same name.** A ruleset can have several "Horde Auction

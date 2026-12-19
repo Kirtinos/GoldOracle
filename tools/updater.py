@@ -97,6 +97,10 @@ def addon_files(payload):
         seen.add(key)
         if key in {k.casefold() for k in KEEP} or key.startswith(("tools/", "tests/", ".github/")):
             continue
+        # Only game code and artwork belong in AddOns. Never import account saves.
+        if key == "goldoracle.lua" or not re.fullmatch(
+                r"[a-z0-9_]+[.](lua|toc|xml)|media/[a-z0-9_-]+[.](tga|blp)", key):
+            continue
         files[rel] = z.read(name)
     for toc in ("GoldOracle.toc", "GoldOracle_Forever.toc"):
         if toc not in files:
@@ -158,13 +162,14 @@ def app_update_url(fetch=_fetch):
     return files["GoldOracleCompanion.exe"] if latest and latest != BUILD else None
 
 
-def apply_app_update(url, fetch=_fetch):
+def apply_app_update(url, fetch=_fetch, personal=False):
     """Download the new exe next to this one, then a tiny script swaps them once this app has
     closed and starts the new one. The caller closes the app right after."""
     exe = sys.executable
     new = exe + ".new"
     with open(new, "wb") as fh:
         fh.write(fetch(url))
+    mode = " --personal" if personal else ""
     script = os.path.join(tempfile.gettempdir(), "goldoracle_update.cmd")
     with open(script, "w", encoding="utf-8") as fh:
         # wait with ping (timeout needs a console window); retry the swap until the old app
@@ -176,7 +181,7 @@ def apply_app_update(url, fetch=_fetch):
                  f'move /y "{new}" "{exe}" >nul 2>&1\r\n'
                  f'if exist "{new}" (set /a n+=1 & if %n% lss 20 goto retry)\r\n'
                  "set PYINSTALLER_RESET_ENVIRONMENT=1\r\n"
-                 f'start "" "{exe}"\r\n'
+                 f'start "" "{exe}"{mode}\r\n'
                  'del "%~f0"\r\n')
     # The new exe must start as a fresh program: PyInstaller passes its own settings (_MEI…,
     # _PYI…) to programs it starts, and the new exe would then look for its files in this

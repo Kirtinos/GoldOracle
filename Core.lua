@@ -11,7 +11,7 @@ local DEFAULTS = {
     watchChat = true, watchSound = false },
 }
 local SIGNAL_MAX_AGE = 60 * 86400
-ns.VERSION = "0.30.3"
+ns.VERSION = "0.30.4"
 -- Saved data format. Bump only with a migration below; never wipe the player's data.
 local SCHEMA = 1
 
@@ -29,20 +29,23 @@ local function hash(s)
   return string.format("%08x", h)
 end
 
-function ns.InitDB(saved)
-  local db = saved or {}
-  for k, v in pairs(DEFAULTS) do
-    if db[k] == nil then
-      if type(v) == "table" then
-        local copy = {}; for a, b in pairs(v) do copy[a] = b end; db[k] = copy
-      else db[k] = v end
+-- Never share mutable defaults (ledger events, money history, modules) between
+-- independently initialized account databases. Preserve existing saved values.
+local function fillDefaults(db, defaults)
+  for key, value in pairs(defaults) do
+    if type(value) == "table" then
+      if db[key] == nil then db[key] = {} end
+      if type(db[key]) == "table" then fillDefaults(db[key], value) end
+    elseif db[key] == nil then
+      db[key] = value
     end
   end
-  for k, v in pairs(DEFAULTS.opts) do if db.opts[k] == nil then db.opts[k] = v end end
-  for k, v in pairs(DEFAULTS.ledger) do if db.ledger[k] == nil then db.ledger[k] = {} end end
-  db.money = db.money or {}
-  db.money.tx = db.money.tx or {}
-  db.money.worth = db.money.worth or {}
+end
+
+function ns.InitDB(saved)
+  local db = saved or {}
+  fillDefaults(db, DEFAULTS)
+  if ns.ClearCache then ns.ClearCache() end
   if not next(db.watch) then for _, id in ipairs(ns.DefaultWatch) do db.watch[id] = true end end
   -- migrations go here, oldest first, e.g. if (db.schema or 0) < 2 then ... end
   if db.opts.horizon == 30 then db.opts.horizon = 7 end   -- the 30-day view was removed in 0.11

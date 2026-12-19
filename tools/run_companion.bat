@@ -2,6 +2,10 @@
 REM GoldOracle companion: fetches Blizzard hotfix news and auction data every hour.
 REM Leave this window open (minimised is fine) while you play.
 cd /d "%~dp0"
+if /i "%~1"=="--personal" goto loop
+python companion_app.py
+if errorlevel 1 pause
+exit /b
 :loop
 python fetch_news.py
 python history_import.py

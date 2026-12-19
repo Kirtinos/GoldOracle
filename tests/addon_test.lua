@@ -1520,3 +1520,23 @@ do
   assert(table.concat(ns.AccuracyLines()," "):find("confidence shown"))
   print("v0.30.1 calibration, quality, tooltip and saved outcomes: ok")
 end
+
+-- Same character name on two different WoW accounts, using the same market feed.
+do
+  local first = ns.InitDB({})
+  first.ledger.events[1] = {t=ns.Now(), type="sold", name="Black Lotus", net=42000, qty=1, char="Test (Horde)"}
+  first.ledger.mailSeen.test = true
+  first.money.tx[1] = {delta=42000}
+  first.chars.Test = {gold=42000}
+  ns.LedgerAcquire("Black Lotus", "bought", 2, 20000)
+  assert(ns.LedgerReport(30).income==42000)
+  local second = ns.InitDB({})
+  assert(ns.LedgerReport(30).income==0 and not next(second.ledger.events))
+  assert(not next(second.ledger.mailSeen) and not next(second.chars))
+  assert(not next(second.money.tx) and not next(ns.TradeStock()))
+  second.money.tx[1]={delta=777}
+  ns.InitDB(first)
+  assert(ns.LedgerReport(30).income==42000 and first.money.tx[1].delta==42000)
+  assert(ns.TradeStock()["Black Lotus"].bought==2)
+  print("independent account ledgers and balances: ok")
+end

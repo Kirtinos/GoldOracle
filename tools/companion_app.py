@@ -3,11 +3,8 @@ GoldOracle Companion: the hourly update (news, past prices, auction data) in a s
 instead of a console. Built into GoldOracleCompanion.exe by .github/workflows/build-companion.yml;
 also runs as a plain script: python companion_app.py
 
-Keep the exe outside the addon folder and run it. Settings stay in
-%LOCALAPPDATA%\\GoldOracle\\config.ini, exactly as with run_companion.bat.
-
-Shared mode (friends): without a config.ini, nothing to set up. The app finds the WoW folder and
-downloads the files GitHub builds (tools/cloud_publish.py) from the "data" release when they change.
+Normal launches use the public shared feed, even after an older setup created a config.
+Use --personal only to opt in to a private Blizzard or GitHub collector.
 """
 import configparser
 import contextlib
@@ -124,9 +121,9 @@ def check_updates(q, addon_dir, up=updater):
 
 
 # Shared mode -------------------------------------------------------------------------------
-def shared_mode():
-    """No config.ini: a friend's PC. Prices come ready-made from the shared release."""
-    return not os.path.exists(common.CONFIG) and (common.FROZEN or not os.path.exists(common.LEGACY_CONFIG))
+def shared_mode(args=None):
+    """Old installers created config.ini even on PCs without credentials."""
+    return "--personal" not in (sys.argv[1:] if args is None else args)
 
 
 def _is_addon_dir(p):
@@ -341,12 +338,14 @@ def startup_file():
     return os.path.join(appdata, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "GoldOracle Companion.cmd")
 
 
-def set_startup(on):
+def set_startup(on, personal=False):
     path = startup_file()
     if on:
         target = sys.executable if common.FROZEN else f'"{sys.executable}" "{os.path.abspath(__file__)}"'
         if common.FROZEN:
             target = f'"{target}"'
+        if personal:
+            target += " --personal"
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(f'@echo off\nstart "" {target} --minimized\n')
     elif os.path.exists(path):
@@ -361,7 +360,7 @@ class App:
         self.running = False
         self.next_run = time.time() + (3600 if demo else 2)     # first update right after opening
         self.last_ok, self.last_run = None, None
-        self.shared = test_setup or (not demo and shared_mode())
+        self.shared = not demo and shared_mode()
         self.addon_dir = find_addon_dir() if self.shared and not test_setup else None
         self.installing = self.shared and not _is_addon_dir(self.addon_dir)
         self.restart = False
@@ -506,7 +505,7 @@ class App:
 
         def go():
             try:
-                updater.apply_app_update(self.app_url)
+                updater.apply_app_update(self.app_url, personal=not self.shared)
                 self.root.after(0, self.root.destroy)
             except Exception as e:
                 self.q.put(("log", f"App update failed: {e}"))
@@ -548,7 +547,7 @@ class App:
 
     def toggle_startup(self):
         try:
-            set_startup(self.startup.get())
+            set_startup(self.startup.get(), personal=not self.shared)
             self.write("Starts with Windows (minimised)." if self.startup.get() else "No longer starts with Windows.", "good")
         except OSError as e:
             self.write(f"Could not change the startup setting: {e}", "bad")
@@ -659,8 +658,9 @@ def main():
     if "--test-setup" in sys.argv:
         # Windows build smoke test. Never start the refresh worker or read user settings.
         root.withdraw()
+        assert shared_mode()
         window = App(root, test_setup=True)
-        assert window.installing and window.b_now.cget("text") == "Choose WoW folder"
+        assert window.shared and window.installing and window.b_now.cget("text") == "Choose WoW folder"
         _, files = updater.addon_files(updater.bundled_addon())
         assert "Core.lua" in files and not updater.KEEP.intersection(files)
         root.update_idletasks()

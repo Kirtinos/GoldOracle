@@ -21,6 +21,8 @@ def make_zip(version):
         z.writestr("GoldOracle/Extra7.lua", "-- new file")
         z.writestr("GoldOracle/MarketData.lua", "GoldOracle_Market = {}  -- placeholder")
         z.writestr("GoldOracle/tools/fetch_auctions.py", "# new tools")
+        z.writestr("GoldOracle/GoldOracle.lua", "GoldOracleDB = {}")
+        z.writestr("GoldOracle/WTF/Account/Test/SavedVariables/GoldOracle.lua", "GoldOracleDB = {}")
         z.writestr("GoldOracle/media/logo.tga", b"\x00\x01")
     return raw.getvalue()
 
@@ -55,6 +57,8 @@ assert updater.update_addon(d, logs.append, fetcher("0.19.9")) is None, "older: 
 assert updater.update_addon(os.path.join(d, "nope"), logs.append, fetcher("9.0")) is None, "not an addon folder"
 assert updater.version_of('ns.VERSION = "0.19.10"') > updater.version_of('ns.VERSION = "0.19.9"')
 assert updater.app_update_url(fetcher("1.0")) is None, "not the exe: never offers an app update"
+assert not os.path.exists(os.path.join(d, "GoldOracle.lua"))
+assert not os.path.exists(os.path.join(d, "WTF"))
 print("updater test: ok")
 
 from unittest.mock import patch
