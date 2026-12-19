@@ -1375,3 +1375,25 @@ do
   assert(lotus.src:find("^Wowhead:"), "source shown as Wowhead")
   print("wowhead weight check: ok")
 end
+
+do
+  local id, t = 777009, ns.Now()
+  local h = { { t - 10800, 100 }, { t - 7200, 101 } }
+  ns.db.prices[id] = h
+  ns.db.hourlyGenerated = nil
+  GoldOracle_Market = { generated = t, allTs = t, items = {},
+    wideTs = {t - 7200, t - 3600, t}, wide = {[id] = "2s;5k;=|a;b;c"},
+    all = {[id] = {201, 12}, [777010] = {30, 2}} }
+  ns.LoadMarket()
+  ns.LoadMarket()
+  assert(#h == 4 and h[2][2] == 101 and h[3][2] == 200 and h[4][2] == 201 and h[4][3] == 12)
+  assert(not ns.db.prices[777010], "unseen items should stay out of saved history")
+  local reset = {t=t-3600, base=100, price=200, units=214, relist=201}
+  ns.market.items[id] = {f={rs=reset}}
+  ns.ForgetPrediction(id)
+  assert(ns.Predict(id, 7).contrib.buyout < 0)
+  reset.t = t - 3 * 86400
+  ns.ForgetPrediction(id)
+  assert(not ns.Predict(id, 7).contrib.buyout)
+  print("hourly fill and buy-out forecast: ok")
+end

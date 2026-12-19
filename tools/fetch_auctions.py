@@ -624,6 +624,53 @@ def interest_ids(cfg):
     return ids
 
 
+def buyout(rows, sold):
+    """Hourly (time, cheapest, listed) rows. Return the latest confirmed reset."""
+    for i in range(len(rows) - 3, 0, -1):
+        t, price, left = rows[i]
+        prev, base, qty = rows[i - 1]
+        units = sold.get(t, 0)
+        if units < 10 or units * 10 < qty * 9 or price * 2 < base * 3:
+            continue
+        if not 1800 <= t - prev <= 5400:
+            continue
+        start = i - 1
+        while start and rows[start - 1][0] >= t - 86400:
+            start -= 1
+        if rows[start][0] > t - 86400 + 5400:
+            continue
+        if any(not 3 * base <= p * 4 <= 5 * base or rows[k+1][0] - ts > 5400
+               for k, (ts, p, _) in enumerate(rows[start:i], start)):
+            continue
+        for j in range(i + 1, len(rows) - 1):
+            ts, relist, stock = rows[j]
+            if ts - t > 21600 or ts - rows[j-1][0] > 5400 or relist * 5 < base * 7:
+                break
+            follow, held, _ = rows[j+1]
+            if stock > left and follow - ts <= 5400 and held * 5 >= base * 7:
+                return t, base, price, units, relist
+
+
+def refresh_buyouts(db, house, now):
+    # Keep confirmed jumps after the hourly data is thinned to four-hour points.
+    wide_tables(db)
+    db.execute("""CREATE TABLE IF NOT EXISTS buyouts (house TEXT, item INTEGER, ts INTEGER,
+                base INTEGER, price INTEGER, units INTEGER, relist INTEGER, PRIMARY KEY(house,item))""")
+    db.execute("DELETE FROM buyouts WHERE ts < ?", (now - WIDE_DAYS,))
+    candidates = {}
+    for iid, t, units in db.execute("SELECT item,ts,qty FROM sold WHERE house=? AND ts>=? AND qty>=10",
+                                    (house, now - 86400)):
+        candidates.setdefault(iid, {})[t] = units
+    for iid, sales in candidates.items():
+        rows = db.execute("SELECT ts,minp,qty FROM wide WHERE house=? AND item=? AND ts>=? ORDER BY ts",
+                          (house, iid, now - WIDE_HOURLY)).fetchall()
+        event = buyout(rows, sales)
+        if event:
+            db.execute("INSERT OR REPLACE INTO buyouts VALUES (?,?,?,?,?,?,?)", (house, iid, *event))
+    return {i: event for i, *event in db.execute(
+        "SELECT item,ts,base,price,units,relist FROM buyouts WHERE house=?", (house,))}
+
+
 def item_block(db, house, iid, now):
     row = db.execute("SELECT minp, mkt, qty, n, ts FROM snap WHERE house=? AND item=? ORDER BY ts DESC LIMIT 1",
                      (house, iid)).fetchone()
@@ -638,7 +685,8 @@ def item_block(db, house, iid, now):
     hist = db.execute("""SELECT (ts/21600)*21600 AS slot, MIN(minp), CAST(ROUND(AVG(qty)) AS INTEGER) FROM snap
                          WHERE house=? AND item=? AND ts>=?
                          GROUP BY slot ORDER BY slot""", (house, iid, now - 14 * 86400)).fetchall()
-    if not row and not s24:
+    current = db.execute("SELECT minp,qty,ts FROM latest WHERE house=? AND item=?", (house, iid)).fetchone()
+    if not row and not s24 and not current:
         return None
     b = {"s24": int(s24)} if sales_cover(db, house, now) > 0 else {}
     # Median of the hourly average sale prices over 7 days: what things actually sell for.
@@ -655,6 +703,11 @@ def item_block(db, house, iid, now):
         b.update({"min": row[0], "mkt": row[1], "qty": row[2], "n": row[3], "ts": row[4]})
         if latest and row[4] < int(latest[0]):   # none listed right now: keep the last price
             b["qty"], b["n"] = 0, 0
+    if current and (not row or current[2] >= row[4]) and (not latest or current[2] >= int(latest[0])):
+        b.update(min=current[0], qty=current[1], ts=current[2])
+        if row and current[2] > row[4]:
+            b.pop("n", None)
+            b.pop("mkt", None)
     b["hist"] = [[int(t), int(p), int(q or 0)] for t, p, q in hist]      # time, cheapest, listed
     # older days from the one-time import (Umbral Market), before our own history starts
     first_own = int(hist[0][0]) if hist else now - 14 * 86400
@@ -738,14 +791,19 @@ def lua_block(b):
     hist = ",".join("{" + ",".join(str(int(x)) for x in pt[:3]) + "}" for pt in b.get("hist", []))
     best = ",".join(str(t) for t in b.get("best", []))
     extra = ("," + b["_extra"]) if b.get("_extra") else ""
+    if "rs" in b:
+        extra += ",rs={t=%d,base=%d,price=%d,units=%d,relist=%d}" % tuple(b["rs"])
     if "hp" in b:
         extra += ",hp={%s},hq={%s},hs={%s},hd=%d" % (",".join(map(str, b["hp"])), ",".join(map(str, b["hq"])),
                                                      ",".join(f"{x:g}" for x in b["hs"]), b["hd"])
-    return "{" + ",".join(parts) + f",hist={{{hist}}},best={{{best}}}" + extra + "}"
+    parts.extend((f"hist={{{hist}}}", f"best={{{best}}}"))
+    return "{" + ",".join(parts) + extra + "}"
 
 
 def export(db, cfg, fac, neu, names, now, leads=()):
     ids = interest_ids(cfg)
+    resets = refresh_buyouts(db, fac, now)
+    ids.update(resets)
     top = db.execute("""SELECT item FROM sold WHERE house=? AND ts>=? GROUP BY item
                         ORDER BY SUM(value) DESC LIMIT ?""", (fac, now - 86400, TOP_EXTRA)).fetchall()
     ids.update(i for (i,) in top)
@@ -760,6 +818,9 @@ def export(db, cfg, fac, neu, names, now, leads=()):
     skills = []
     for iid in sorted(ids):
         f = item_block(db, fac, iid, now)
+        if iid in resets:
+            f = f or {}
+            f["rs"] = resets[iid]
         n = item_block(db, neu, iid, now) if neu else None
         if not f and not n:
             continue
@@ -865,6 +926,7 @@ def finish(db, cfg, fac, neu, names, now, leads):
     except Exception as e:      # the import is optional: never stop the hourly run for it
         print(f"  past prices: import failed ({e}); will try again next run")
     count = export(db, cfg, fac, neu, names, now, leads)
+    db.commit()
     try:
         if common.backup_saved_variables(cfg["addon_dir"], cfg["wtf_dir"]):
             print(f"  backed up the addon's saved data to {os.path.join(DATA_DIR, 'backups')}")

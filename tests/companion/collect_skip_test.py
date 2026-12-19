@@ -47,3 +47,43 @@ fa.record_house(db3, "113", [(31, 8, 20, 95, "VERY_LONG"), (32, 8, 20, 110, "VER
 sold = db3.execute("SELECT SUM(qty) FROM sold WHERE ts=8600").fetchone()[0]
 assert sold == 8, sold            # 8 went at 120; the 20 at 100 just moved to 95
 print("repost by amount test: ok")
+
+# A stable day, 90% gone at the jump, stock returning and the new price holding.
+import tempfile
+with tempfile.TemporaryDirectory() as tmp:
+    fa.DATA_DIR = tmp
+    history = fa.open_db()
+    hour = 3600
+    jump = 100 * hour
+    now = jump + 2 * hour
+    rows = [(jump - i * hour, 100, 100) for i in range(24, 0, -1)]
+    rows += [(jump, 150, 10), (jump + hour, 140, 80), (now, 140, 70)]
+    sales = {jump: 90}
+    assert fa.buyout(rows, sales) == (jump, 100, 150, 90, 140)
+    assert not fa.buyout(rows, {jump: 89})
+    assert not fa.buyout([(t, p, 9) for t, p, q in rows], {jump: 9})
+    late = rows[:-2] + [(jump + k * hour, 150, 10) for k in range(1, 7)]
+    assert not fa.buyout(late + [(jump + 7 * hour, 150, 80), (jump + 8 * hour, 150, 70)], sales)
+    assert not fa.buyout(rows[:-4] + rows[-3:], sales)  # two-hour gap at the jump
+    assert not fa.buyout(rows[:-1], sales)
+    assert not fa.buyout(rows[10:], sales)
+    for k, price, qty in [(-10, 126, 100), (-3, 149, 10), (-2, 140, 10),
+                          (-2, 139, 80), (-1, 139, 80)]:
+        bad = rows.copy()
+        bad[k] = (bad[k][0], price, qty)
+        assert not fa.buyout(bad, sales)
+    for t, price, qty in rows:
+        fa.store_wide(history, "113", [(5, price, qty)], t)
+    history.execute("INSERT INTO sold VALUES (?,?,?,?,?)", (jump, "113", 5, 90, 9000))
+    history.execute("INSERT INTO snap VALUES (?,?,?,?,?,?,?)", (jump, "113", 5, 150, 151, 10, 2))
+    fa.store_latest(history, "113", [(5, 140, 70), (6, 50, 20)], now)
+    history.execute("INSERT INTO meta VALUES ('last_113', ?)", (str(now),))
+    b = fa.item_block(history, "113", 5, now)
+    assert (b["ts"], b["min"], b["qty"]) == (now, 140, 70)
+    assert fa.item_block(history, "113", 6, now)["qty"] == 20
+    fa.export(history, dict(addon_dir=tmp, wtf_dir=tmp, region="eu", faction="Horde", model=False),
+              "113", None, {}, now)
+    with open(os.path.join(tmp, "MarketData.lua"), encoding="utf-8") as file:
+        assert "rs={t=360000,base=100,price=150,units=90,relist=140}" in file.read()
+    history.close()
+print("buy-out and latest price tests: ok")

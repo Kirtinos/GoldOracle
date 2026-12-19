@@ -535,6 +535,22 @@ function ns.Chart(parent, opts)
     -- before the move up to its turn). A dashed line joins the event to the peak or dip,
     -- and a pill there says how big the move was and why.
     st.moves = {}
+    local placed = {}
+    local reset = ns.Buyout(p.id)
+    if reset and not compact and not series and not compare and (p.plain or self.show.events)
+        and reset.t >= t0 and reset.t <= min(now, t1) then
+      local text = string.format("Likely buy-out · %d sold · relisted x%.1f", reset.units, reset.relist / reset.base)
+      local x, y = X(reset.t), Y(reset.price)
+      local note = pill(text, "BOTTOM", x, y, "dark", "good", col("good"))
+      local w = note:GetWidth()
+      local left = max(0, min(W - w, x - w / 2))
+      local bottom = y + 32 < H and y + 9 or max(0, y - 28)
+      if bottom < y and x > w + 12 then left, bottom = x - w - 12, y - 9 end
+      note:ClearAllPoints()
+      note:SetPoint("BOTTOMLEFT", self.plot, "BOTTOMLEFT", left, bottom)
+      placed[1] = { left, bottom, left + w, bottom + 18 }
+      if highPt and abs(X(highPt[1]) - x) < w / 2 + 38 then highFs:SetText("") end
+    end
     if not compact and not series and self.show.events then
       local vis = {}
       for _, pt in ipairs(pts) do if pt[1] >= t0 and pt[1] <= min(now, t1) then vis[#vis + 1] = pt end end
@@ -572,7 +588,6 @@ function ns.Chart(parent, opts)
         end
         return pts[#pts][2]
       end
-      local placed = {}
       for i = 1, min(3, #moves) do
         local m = moves[i]
         if abs(m.pct) >= TH then

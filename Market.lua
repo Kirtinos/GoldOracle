@@ -15,32 +15,68 @@ local function insertSample(h, t, p, q)
   return true
 end
 
+-- Histories are sorted. Walk the two lists backwards together, so filling a
+-- weekend's gaps doesn't rescan hundreds of old prices for each missing hour.
+local function fillHourly(m, id, h, since)
+  local a = m.all and m.all[id]
+  local n = #h
+  local changed = false
+  if a and a[2] > 0 and (n == 0 or h[n][1] < m.allTs) then
+    h[n + 1] = {m.allTs, a[1], a[2]}
+    changed = true
+  end
+  if not ns.WideHistory or m.allTs - since <= 5400 then return changed end
+  local w = ns.WideHistory(id)
+  local j, nextTime = #h, math.huge
+  for i = w and #w or 0, 1, -1 do
+    local pt = w[i]
+    local t = pt[1]
+    if t <= since then break end
+    while j > 0 and h[j][1] > t do nextTime = h[j][1]; j = j - 1 end
+    if nextTime - t >= 1800 and (j == 0 or t - h[j][1] >= 1800) then
+      h[#h + 1] = {t, pt[2], pt[3]}
+      nextTime, changed = t, true
+    end
+  end
+  return changed
+end
+
 -- Merge the market file's price history into the price history the rest of the addon uses.
 function ns.LoadMarket()
   local m = GoldOracle_Market
   if type(m) ~= "table" or type(m.items) ~= "table" or not m.generated then return end
   ns.market = m
   local db = ns.db
-  if db.marketGenerated == m.generated then return end
-  local added = 0
+  if db.marketGenerated == m.generated and db.hourlyGenerated == m.allTs then return end
   for id, entry in pairs(m.items) do
-    local f = entry.f
+    if entry.f then db.prices[id] = db.prices[id] or {} end
+  end
+  local since = math.max(db.hourlyGenerated or 0, (m.allTs or 0) - 48 * 3600)
+  for id, h in pairs(db.prices) do
+    local f = m.items[id] and m.items[id].f
+    local changed = m.allTs and fillHourly(m, id, h, since)
     if f then
-      local h = db.prices[id] or {}
-      db.prices[id] = h
+      if f.min and f.ts and (f.qty or 0) > 0 then insertSample(h, f.ts, f.min, f.qty) end
       for _, pt in ipairs(f.hist or {}) do
-        if insertSample(h, pt[1], pt[2], pt[3]) then added = added + 1 end
+        insertSample(h, pt[1], pt[2], pt[3])
       end
-      if f.min and f.ts and (f.qty or 0) > 0 and insertSample(h, f.ts, f.min, f.qty) then added = added + 1 end
+    end
+    if f or changed then
       table.sort(h, function(a, b) return a[1] < b[1] end)
       ns.CompactPrices(h)
     end
   end
+  db.hourlyGenerated = m.allTs
   db.marketGenerated = m.generated
   ns.marketFresh = true
   ns.ClearCache()
   local ageH = (ns.Now() - m.generated) / 3600
   ns.Print(string.format("Market data loaded (%s, %d items, %.0f h old).", m.factionHouse or "?", ns.CountKeys(m.items), ageH))
+end
+
+function ns.Buyout(id)
+  local item = ns.market and ns.market.items and ns.market.items[id]
+  return item and item.f and item.f.rs
 end
 
 -- Past prices from tools/history_import.py (Data by Umbral Market): merged into the

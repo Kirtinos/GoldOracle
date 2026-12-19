@@ -227,6 +227,16 @@ do
   local h, a = ns.MarketHistory(13468)
   ns.ShowChart(ns.MarketChartData(13468, "Black Lotus", h, a)); SETTLE(); ns.ShowChart(ns.MarketChartData(13468, "Black Lotus", h, a)); SETTLE()
   DUMP(OUT .. "/market-big" .. suffix .. ".json", { GoldOracleChart })
+  local old = ns.market.items[13468]
+  local jump = #h - 12
+  local base = h[jump-1][2]
+  local raised = math.floor(base * 2.3)
+  local sample = {}
+  for i, pt in ipairs(h) do sample[i] = i < jump and pt or {pt[1], raised, i == jump and 5 or 214} end
+  ns.market.items[13468] = { f = { rs = { t = h[jump][1], base = base, price = raised, units = 214, relist = raised } } }
+  ns.ShowChart(ns.MarketChartData(13468, "Black Lotus", sample, {raised,214,214})); SETTLE()
+  DUMP(OUT .. "/market-buyout" .. suffix .. ".json", { GoldOracleChart })
+  ns.market.items[13468] = old
   GoldOracleChart:Hide()
   ns.MarketSearch(""); ns.market.wide[13463] = nil; ns.MarketSearch("dreamfoil"); ns.MarketSelect(1); SETTLE()
   DUMP(OUT .. "/market-new" .. suffix .. ".json", { GoldOracleMarket })

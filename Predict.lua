@@ -327,6 +327,14 @@ local function predict(id, horizon)
     if v ~= 0 then add(v, "event: " .. table.concat(names, ", "), "event") end
   end
 
+  -- Only part of a recent buy-out premium is expected to unwind.
+  local reset = ns.Buyout(id)
+  if reset and cur and cur > reset.base and now >= reset.t and now - reset.t < 2 * 86400 then
+    local remaining = 1 - (now - reset.t) / (2 * 86400)
+    add(-min(0.25, 0.5 * (1 - reset.base / cur)) * remaining * rs,
+        "After a likely buy-out, the price may slip back", "buyout")
+  end
+
   -- 7. Stock vs sales from the market data
   if ns.SupplySignal then
     local v, why = ns.SupplySignal(id)
